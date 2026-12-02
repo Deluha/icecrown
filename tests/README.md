@@ -9,7 +9,7 @@ Every test lives here (hard rule R4). The rules for writing them are in
 |---|---|
 | `tests/test_<module>.py` | The package, one file per module it covers |
 | `tests/tools/` | The checkers, the verify command, the release-notes tool and the Claude Code hooks |
-| `tests/conftest.py` | Shared configuration: the Hypothesis profiles |
+| `tests/conftest.py` | Shared configuration: the Hypothesis profiles, and the fixtures of the hook tests |
 
 ## Running
 

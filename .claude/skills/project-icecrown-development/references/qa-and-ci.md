@@ -102,14 +102,16 @@ at the top of each workflow.
     `ICECROWN_SKIP_DEV_SETUP=1`). If the sync fails (an outdated `uv`, say), it says so and the
     session starts without the environment.
   - `post_edit_check.py` runs the ruff in the project's `.venv` (installed from `uv.lock`) on a
-    Python file after an edit and reports a finding back to the session, one line per finding.
+    Python file after an edit and reports a finding back to the session, one line per finding. For
+    any edited project file it leaves a marker in the temporary directory, named after the session.
   - `stop_check.py` runs the fast rows of the verify command (`conventions`, `guidance`,
-    `ruff-check`, `ruff-format`) when the session is about to end its turn, and blocks the stop once
-    on a failing row. It never runs `mypy`, `docs-sync` or the tests.
+    `ruff-check`, `ruff-format`) when the session is about to end a turn in which it edited a file
+    (the marker; a change made only through the shell is not seen), and blocks the stop once on a
+    failing row. It never runs `mypy`, `docs-sync` or the tests.
   - Both checks report through `_hook.py`: at most 60 lines, as JSON on stdout, always exiting 0.
-    They fail open: without a synced `.venv`, when the tool cannot run, or when `uv` itself fails
-    (the commands end in `|| true`, because `uv` exits 2 on its own errors and Claude Code reads
-    that as a block), they do nothing.
+    They fail open: without a synced `.venv`, when the tool cannot run, takes over 60 seconds or
+    crashes, or when `uv` itself fails (the commands end in `|| true`, because `uv` exits 2 on its
+    own errors and Claude Code reads that as a block), they do nothing.
 
 ## Supply chain
 

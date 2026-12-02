@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import io
 import json
 import os
@@ -14,87 +13,74 @@ from typing import TYPE_CHECKING
 import pytest
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
     from types import ModuleType
 
-HOOK = Path(__file__).resolve().parents[2] / ".claude" / "hooks" / "post_edit_check.py"
+HOOKS = Path(__file__).resolve().parents[2] / ".claude" / "hooks"
+HOOK = HOOKS / "post_edit_check.py"
 
 
-@pytest.fixture(scope="module")
-def hook() -> Iterator[ModuleType]:
-    spec = importlib.util.spec_from_file_location("post_edit_check", HOOK)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.path.insert(0, str(HOOK.parent))  # the hook imports its sibling module, as when run
-    try:
-        spec.loader.exec_module(module)
-        yield module
-    finally:
-        sys.path.remove(str(HOOK.parent))
+def payload(path: object) -> dict[str, object]:
+    return {"session_id": "s1", "tool_name": "Edit", "tool_input": {"file_path": path}}
 
 
-def payload(path: object) -> str:
-    return json.dumps({"tool_name": "Edit", "tool_input": {"file_path": path}})
+def test_an_existing_file_in_the_project_is_the_edited_file(
+    hook: ModuleType, tmp_path: Path
+) -> None:
+    for name in ("x.py", "x.md"):
+        target = tmp_path / name
+        target.write_text("", encoding="utf-8")
+        assert hook.edited_file(payload(str(target)), tmp_path) == target.resolve()
 
 
-def test_a_python_file_in_the_project_is_checked(hook: ModuleType, tmp_path: Path) -> None:
-    target = tmp_path / "x.py"
-    target.write_text("", encoding="utf-8")
-    assert hook.file_to_check(payload(str(target)), tmp_path) == target.resolve()
-
-
-@pytest.mark.parametrize("raw", ["not json", json.dumps([1]), json.dumps({"tool_input": 3})])
-def test_unreadable_payloads_are_ignored(hook: ModuleType, tmp_path: Path, raw: str) -> None:
-    assert hook.file_to_check(raw, tmp_path) is None
-
-
-def test_other_files_are_ignored(hook: ModuleType, tmp_path: Path) -> None:
-    (tmp_path / "x.md").write_text("", encoding="utf-8")
+def test_other_payloads_name_no_edited_file(hook: ModuleType, tmp_path: Path) -> None:
     outside = tmp_path.parent / "outside.py"
-    assert hook.file_to_check(payload(str(tmp_path / "x.md")), tmp_path) is None
-    assert hook.file_to_check(payload(str(tmp_path / "missing.py")), tmp_path) is None
-    assert hook.file_to_check(payload(str(outside)), tmp_path) is None
-    assert hook.file_to_check(payload(None), tmp_path) is None
+    assert hook.edited_file(payload(str(tmp_path / "missing.py")), tmp_path) is None
+    assert hook.edited_file(payload(str(outside)), tmp_path) is None
+    assert hook.edited_file(payload(None), tmp_path) is None
+    assert hook.edited_file({"tool_input": 3}, tmp_path) is None
+    assert hook.edited_file({}, tmp_path) is None
 
 
-class FakeResult:
-    def __init__(self, returncode: int, stdout: str = "F401 unused import\n") -> None:
-        self.returncode = returncode
-        self.stdout = stdout
-        self.stderr = ""
+def result(
+    returncode: int, stdout: str = "F401 unused import\n"
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr="")
 
 
-def fake_ruff(project: Path) -> Path:
-    ruff = project / ".venv" / "bin" / "ruff"
-    ruff.parent.mkdir(parents=True)
-    ruff.write_text("", encoding="utf-8")
-    return ruff
+def edit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, *, ruff: bool = True) -> Path:
+    """Set up a project in which Claude Code just edited the file ``name``; return its ruff."""
+    target = tmp_path / name
+    target.write_text("import os\n", encoding="utf-8")
+    locked = tmp_path / ".venv" / "bin" / "ruff"
+    if ruff:
+        locked.parent.mkdir(parents=True)
+        locked.write_text("", encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload(str(target)))))
+    return locked
 
 
 @pytest.mark.parametrize(("ruff_exit", "blocks"), [(0, False), (1, True), (2, False)])
 def test_main_blocks_only_on_ruff_findings(
     hook: ModuleType,
+    marker: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     ruff_exit: int,
     blocks: bool,
 ) -> None:
-    target = tmp_path / "x.py"
-    target.write_text("import os\n", encoding="utf-8")
-    ruff = fake_ruff(tmp_path)
+    ruff = edit(tmp_path, monkeypatch, "x.py")
     calls: list[list[str]] = []
 
-    def run(command: list[str], **_: object) -> FakeResult:
+    def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         calls.append(command)
-        return FakeResult(ruff_exit)
+        return result(ruff_exit)
 
-    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
-    monkeypatch.setattr("sys.stdin", io.StringIO(payload(str(target))))
-    monkeypatch.setattr(hook.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     assert hook.main() == 0
     assert calls[0][0] == str(ruff)
+    assert marker.is_file()
     out = capsys.readouterr().out
     if blocks:
         report = json.loads(out)
@@ -106,31 +92,91 @@ def test_main_blocks_only_on_ruff_findings(
 
 def test_a_long_ruff_report_is_capped(
     hook: ModuleType,
+    marker: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    target = tmp_path / "x.py"
-    target.write_text("", encoding="utf-8")
-    fake_ruff(tmp_path)
+    edit(tmp_path, monkeypatch, "x.py")
     findings = "".join(f"x.py:{n}:1: F401 unused\n" for n in range(200))
-    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
-    monkeypatch.setattr("sys.stdin", io.StringIO(payload(str(target))))
-    monkeypatch.setattr(hook.subprocess, "run", lambda *_, **__: FakeResult(1, findings))
+    monkeypatch.setattr(subprocess, "run", lambda *_, **__: result(1, findings))
     assert hook.main() == 0
+    assert marker.is_file()
     lines = json.loads(capsys.readouterr().out)["reason"].splitlines()
-    assert len(lines) == 61  # the cap, then the count of what was left out
-    assert lines[-1] == "... 141 more line(s) not shown"
+    assert len(lines) == 60  # the cap, its last line counting what was left out
+    assert lines[-1] == "... 142 more line(s) not shown"
 
 
-def test_main_without_a_synced_environment_does_nothing(
-    hook: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def fail_if_run(*_: object, **__: object) -> subprocess.CompletedProcess[str]:
+    pytest.fail("ruff must not run")
+
+
+@pytest.mark.parametrize(("name", "ruff"), [("x.md", True), ("x.py", False)])
+def test_an_edit_with_nothing_to_lint_only_leaves_the_marker(
+    hook: ModuleType,
+    marker: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    ruff: bool,
 ) -> None:
-    target = tmp_path / "x.py"
-    target.write_text("", encoding="utf-8")
-    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
-    monkeypatch.setattr("sys.stdin", io.StringIO(payload(str(target))))
+    edit(tmp_path, monkeypatch, name, ruff=ruff)  # not Python, or no synced environment
+    monkeypatch.setattr(subprocess, "run", fail_if_run)
     assert hook.main() == 0
+    assert marker.is_file()
+    assert capsys.readouterr().out == ""
+
+
+def test_a_payload_without_an_edited_file_leaves_no_marker(
+    hook: ModuleType, marker: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    monkeypatch.setattr("sys.stdin", io.StringIO("not json"))
+    assert hook.main() == 0
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize(
+    "error", [OSError("cannot start"), subprocess.TimeoutExpired(cmd="ruff", timeout=60)]
+)
+def test_a_ruff_that_cannot_run_does_not_block(
+    hook: ModuleType,
+    marker: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: Exception,
+) -> None:
+    edit(tmp_path, monkeypatch, "x.py")
+
+    def run(*_: object, **__: object) -> subprocess.CompletedProcess[str]:
+        raise error
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert hook.main() == 0
+    assert marker.is_file()
+    assert capsys.readouterr().out == ""
+
+
+def test_the_marker_name_holds_only_safe_characters(hook: ModuleType, marker: Path) -> None:
+    assert hook.edit_marker({"session_id": "../a b/c-1_2"}) == marker.with_name(
+        "icecrown-edited-abc-1_2"
+    )
+    assert hook.edit_marker({}) == marker.with_name("icecrown-edited-")
+
+
+def test_every_hook_launched_through_uv_cannot_fail_the_session() -> None:
+    settings = json.loads((HOOKS.parent / "settings.json").read_text(encoding="utf-8"))
+    commands = [
+        entry["command"]
+        for groups in settings["hooks"].values()
+        for group in groups
+        for entry in group["hooks"]
+    ]
+    launched = [command for command in commands if command.startswith("uv ")]
+    assert len(launched) == 2  # the post-edit and Stop checks
+    assert all(command.endswith(" || true") for command in launched)  # uv exits 2 on its errors
 
 
 def test_the_windows_layout_is_found(hook: ModuleType, tmp_path: Path) -> None:
@@ -142,7 +188,7 @@ def test_the_windows_layout_is_found(hook: ModuleType, tmp_path: Path) -> None:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the hook is a bash script")
 def test_session_start_survives_a_refused_hook_install(tmp_path: Path) -> None:
-    script = HOOK.parent / "session-start.sh"
+    script = HOOKS / "session-start.sh"
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     fake_uv = bin_dir / "uv"
@@ -162,7 +208,7 @@ def test_session_start_survives_a_refused_hook_install(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the hook is a bash script")
 def test_session_start_survives_a_failed_sync(tmp_path: Path) -> None:
-    script = HOOK.parent / "session-start.sh"
+    script = HOOKS / "session-start.sh"
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     fake_uv = bin_dir / "uv"
@@ -183,7 +229,7 @@ def test_session_start_survives_a_failed_sync(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the hook is a bash script")
 def test_session_start_does_nothing_locally(tmp_path: Path) -> None:
-    script = HOOK.parent / "session-start.sh"
+    script = HOOKS / "session-start.sh"
     env = {"PATH": os.environ["PATH"], "CLAUDE_PROJECT_DIR": str(tmp_path)}
     result = subprocess.run(
         ["bash", str(script)], env=env, capture_output=True, text=True, check=False
