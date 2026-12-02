@@ -18,27 +18,31 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 MAX_LINES = 60
-TIMEOUT_SECONDS = 60
+TIMEOUT_SECONDS = 45  # under a minute, so the hook gives up before Claude Code cancels it
 _UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
 
 
-def read_payload(text: str) -> dict[str, object]:
-    """Return the hook payload, or an empty mapping if it is not a JSON object."""
+def read_payload(raw: bytes) -> dict[str, object]:
+    """Return the hook payload, or an empty mapping if it is not a JSON object.
+
+    It takes the bytes of stdin: Claude Code sends UTF-8, whatever the console's code page is.
+    """
     try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
+        data = json.loads(raw)
+    except ValueError:  # not JSON, or not UTF-8
         return {}
     return data if isinstance(data, dict) else {}
 
 
-def edit_marker(payload: dict[str, object]) -> Path:
+def edit_marker(payload: dict[str, object]) -> Path | None:
     """Return the file whose presence says the session edited the project since its last stop.
 
-    The post-edit hook creates it and the Stop hook removes it, so the Stop hook checks only a
-    turn that changed something. It lives in the temporary directory, never in the repository.
+    The post-edit hook creates it and the Stop hook removes it, so the Stop hook checks only after
+    an edit. It lives in the temporary directory and is named after the session; a payload that
+    names no session has no marker.
     """
     session = _UNSAFE.sub("", str(payload.get("session_id", "")))
-    return Path(tempfile.gettempdir()) / f"icecrown-edited-{session}"
+    return Path(tempfile.gettempdir()) / f"icecrown-edited-{session}" if session else None
 
 
 def run(command: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[str] | None:

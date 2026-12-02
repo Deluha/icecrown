@@ -4,13 +4,14 @@ Runs the verify command for its fast rows only: the convention and guidance chec
 ruff rows. It never runs mypy, the docs-sync check or the test suite. On a failing row it blocks the
 stop once, with the capped table and output. It does nothing when the session edited no file since
 its last stop (the post-edit hook leaves a marker), when Claude Code is already continuing because
-of this hook, when the environment is not synced yet, or when the verify command cannot run, takes
-too long or crashes.
+a Stop hook blocked, when the environment is not synced yet, or when the verify command cannot run,
+takes too long or crashes.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import sys
 from importlib.util import find_spec
 from pathlib import Path
@@ -20,13 +21,18 @@ from _hook import block, edit_marker, read_payload, run
 FAST_STEPS = ("conventions", "guidance", "ruff-check", "ruff-format")
 VERIFY_FOUND_PROBLEMS = 1  # verify's exit code for a failing row, and Python's for a crash
 TABLE_START = "| Check"  # verify printed its table, so exit code 1 is a failing row
-CRASH = "Traceback (most recent call last)"  # a checker that crashed is not a finding
+# A checker that crashed is not a finding. Only a line that starts with the header counts: ruff
+# quotes source lines behind a line number, and a quoted line may hold these words.
+CRASH = re.compile(r"^Traceback \(most recent call last\):", re.MULTILINE)
 
 
 def edited_since_last_stop(payload: dict[str, object]) -> bool:
     """Return whether the post-edit hook left its marker, and remove the marker."""
+    marker = edit_marker(payload)
+    if marker is None:
+        return False
     try:
-        edit_marker(payload).unlink()
+        marker.unlink()
     except OSError:
         return False
     return True
@@ -35,7 +41,7 @@ def edited_since_last_stop(payload: dict[str, object]) -> bool:
 def main() -> int:
     """Run the hook; it always returns 0 and blocks through its JSON output."""
     project_dir = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd())
-    payload = read_payload(sys.stdin.read())
+    payload = read_payload(sys.stdin.buffer.read())
     verify = project_dir / "tools" / "verify.py"
     if (
         not edited_since_last_stop(payload)
@@ -52,11 +58,12 @@ def main() -> int:
         result is not None
         and result.returncode == VERIFY_FOUND_PROBLEMS
         and result.stdout.startswith(TABLE_START)
-        and CRASH not in result.stdout
+        and not CRASH.search(result.stdout)
     ):
         report = (
-            "The fast gates fail after this turn's edits. Fix what this turn caused; leave what "
-            f"predates it, and say so.\n{result.stdout}"
+            "The fast gates fail, and this session edited files since its last stop. Fix what "
+            "this session caused; leave what predates it or belongs to another session, and say "
+            f"so.\n{result.stdout}"
         )
         sys.stdout.write(block(report))
     return 0

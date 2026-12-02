@@ -19,6 +19,13 @@ if TYPE_CHECKING:
 
 HOOK = Path(__file__).resolve().parents[2] / ".claude" / "hooks" / "stop_check.py"
 FAILING_TABLE = "| Check | Result |\n| ruff-check | FAIL |\n"
+CRASH = "Traceback (most recent call last):\n  ...\nFileNotFoundError: git\n"
+
+
+def stdin(payload: object) -> io.TextIOWrapper:
+    """Return a stdin that holds ``payload`` as Claude Code sends it: JSON in UTF-8 bytes."""
+    raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+    return io.TextIOWrapper(io.BytesIO(raw), encoding="cp1252")  # a Windows console's code page
 
 
 def result(returncode: int, stdout: str = FAILING_TABLE) -> subprocess.CompletedProcess[str]:
@@ -42,7 +49,7 @@ def project(
         marker.touch()
     payload = {"session_id": "s1", "stop_hook_active": stop_hook_active}
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    monkeypatch.setattr("sys.stdin", stdin(payload))
     monkeypatch.setattr(hook, "find_spec", lambda _: object())  # CI test jobs install no ruff
     return script
 
@@ -104,8 +111,8 @@ def test_a_long_report_is_capped(
     "stdout",
     [
         "",  # exit 1 without the table: the verify command itself failed
-        "Traceback (most recent call last):\n  ...\nFileNotFoundError: git\n",
-        FAILING_TABLE + "Traceback (most recent call last):\n  ...\nFileNotFoundError: git\n",
+        CRASH,
+        FAILING_TABLE + CRASH,
     ],
 )
 def test_a_crash_is_not_reported_as_a_failing_gate(
@@ -122,6 +129,20 @@ def test_a_crash_is_not_reported_as_a_failing_gate(
     assert capsys.readouterr().out == ""
 
 
+def test_a_finding_that_quotes_a_traceback_is_still_reported(
+    hook: ModuleType,
+    marker: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    project(hook, marker, tmp_path, monkeypatch)
+    quoted = '23 | CRASH = "Traceback (most recent call last):"\n24 | import json\n'
+    monkeypatch.setattr(subprocess, "run", lambda *_, **__: result(1, FAILING_TABLE + quoted))
+    assert hook.main() == 0
+    assert json.loads(capsys.readouterr().out)["decision"] == "block"
+
+
 def fail_if_run(*_: object, **__: object) -> subprocess.CompletedProcess[str]:
     pytest.fail("the gates must not run")
 
@@ -136,7 +157,7 @@ def test_a_turn_that_edited_nothing_is_not_checked(
     project(hook, marker, tmp_path, monkeypatch, edited=False)
     monkeypatch.setattr(subprocess, "run", fail_if_run)
     assert hook.main() == 0
-    monkeypatch.setattr("sys.stdin", io.StringIO("not json"))  # no session to find a marker for
+    monkeypatch.setattr("sys.stdin", stdin(b"not json"))  # no session to find a marker for
     assert hook.main() == 0
     assert capsys.readouterr().out == ""
 
@@ -151,6 +172,7 @@ def test_a_stop_already_blocked_once_goes_through(
     project(hook, marker, tmp_path, monkeypatch, stop_hook_active=True)
     monkeypatch.setattr(subprocess, "run", fail_if_run)
     assert hook.main() == 0
+    assert not marker.exists()  # or the next stop would check a turn that edited nothing
     assert capsys.readouterr().out == ""
 
 
@@ -167,7 +189,7 @@ def test_without_the_verify_command_or_a_synced_environment_nothing_runs(
     assert hook.main() == 0  # ruff is not installed: the environment is not synced
     script.unlink()
     marker.touch()
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"session_id": "s1"})))
+    monkeypatch.setattr("sys.stdin", stdin({"session_id": "s1"}))
     monkeypatch.setattr(hook, "find_spec", lambda _: object())
     assert hook.main() == 0  # no tools/verify.py in the project
     assert capsys.readouterr().out == ""
@@ -198,7 +220,7 @@ def test_the_script_runs_as_claude_code_launches_it(tmp_path: Path) -> None:
     done = subprocess.run(
         [sys.executable, str(HOOK)],
         input=json.dumps({"session_id": "s1", "stop_hook_active": True}),
-        env={**os.environ, "CLAUDE_PROJECT_DIR": str(tmp_path)},
+        env={**os.environ, "CLAUDE_PROJECT_DIR": str(tmp_path), "TMPDIR": str(tmp_path)},
         capture_output=True,
         text=True,
         check=False,

@@ -43,12 +43,14 @@ def locked_ruff(project_dir: Path) -> Path | None:
 def main() -> int:
     """Run the hook; it always returns 0 and reports a finding through its JSON output."""
     project_dir = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd())
-    payload = read_payload(sys.stdin.read())
+    payload = read_payload(sys.stdin.buffer.read())
     path = edited_file(payload, project_dir)
     if path is None:
         return 0
-    with suppress(OSError):  # without the marker the Stop hook only skips its check
-        edit_marker(payload).touch()
+    marker = edit_marker(payload)
+    if marker is not None:
+        with suppress(OSError):  # without the marker the Stop hook only skips its check
+            marker.touch()
     ruff = locked_ruff(project_dir)
     if path.suffix != ".py" or ruff is None:
         return 0

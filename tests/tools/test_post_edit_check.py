@@ -23,6 +23,12 @@ def payload(path: object) -> dict[str, object]:
     return {"session_id": "s1", "tool_name": "Edit", "tool_input": {"file_path": path}}
 
 
+def stdin(payload: object) -> io.TextIOWrapper:
+    """Return a stdin that holds ``payload`` as Claude Code sends it: JSON in UTF-8 bytes."""
+    raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+    return io.TextIOWrapper(io.BytesIO(raw), encoding="cp1252")  # a Windows console's code page
+
+
 def test_an_existing_file_in_the_project_is_the_edited_file(
     hook: ModuleType, tmp_path: Path
 ) -> None:
@@ -56,7 +62,7 @@ def edit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, *, ruff: bo
         locked.parent.mkdir(parents=True)
         locked.write_text("", encoding="utf-8")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload(str(target)))))
+    monkeypatch.setattr("sys.stdin", stdin(payload(str(target))))
     return locked
 
 
@@ -128,13 +134,25 @@ def test_an_edit_with_nothing_to_lint_only_leaves_the_marker(
     assert capsys.readouterr().out == ""
 
 
+@pytest.mark.parametrize("name", ["missing.py", "../outside.py"])
 def test_a_payload_without_an_edited_file_leaves_no_marker(
-    hook: ModuleType, marker: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    hook: ModuleType, marker: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
-    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
-    monkeypatch.setattr("sys.stdin", io.StringIO("not json"))
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    (tmp_path / "outside.py").write_text("", encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project_dir))
+    monkeypatch.setattr("sys.stdin", stdin(payload(str(project_dir / name))))
     assert hook.main() == 0
     assert not marker.exists()
+
+
+def test_a_path_outside_ascii_is_read_as_utf8(
+    hook: ModuleType, marker: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    edit(tmp_path, monkeypatch, "Á.md")  # its UTF-8 bytes are not valid in cp1252
+    assert hook.main() == 0
+    assert marker.is_file()
 
 
 @pytest.mark.parametrize(
@@ -163,7 +181,8 @@ def test_the_marker_name_holds_only_safe_characters(hook: ModuleType, marker: Pa
     assert hook.edit_marker({"session_id": "../a b/c-1_2"}) == marker.with_name(
         "icecrown-edited-abc-1_2"
     )
-    assert hook.edit_marker({}) == marker.with_name("icecrown-edited-")
+    assert hook.edit_marker({"session_id": "/"}) is None
+    assert hook.edit_marker({}) is None  # no session, no marker
 
 
 def test_every_hook_launched_through_uv_cannot_fail_the_session() -> None:
