@@ -5,6 +5,15 @@ what shipped is `CHANGELOG.md`. Every task routes through the skill
 [project-icecrown-development](.claude/skills/project-icecrown-development/SKILL.md): find the task's
 row, read the one file it names, follow it.
 
+## Commands
+
+```bash
+uv run python tools/verify.py               # every gate, one pass/fail table
+uv run python tools/verify.py --only mypy   # one gate; --list names them
+uv run pytest tests/test_package.py -k name # one test file, one test
+uv run ruff check --fix; uv run ruff format # lint and format
+```
+
 ## Operating principles
 
 1. **Flag uncertainties — ask, don't assume.** Validate a request against the repository's patterns
@@ -58,6 +67,12 @@ Stop and ask the owner before changing any of these
 3. Grep the established pattern before writing new code.
 4. Validate against the rules above; flag conflicts.
 5. Implement (or brief the `implementer`).
-6. Verify: `uv run python tools/verify.py` — one pass/fail table.
+6. Verify with the verify command ([Commands](#commands)).
 7. Update the changed area's docs (R7).
 8. Simplicity audit, then the `reviewer` agent on every non-trivial diff.
+9. `/clear` before an unrelated task.
+
+## Compact instructions
+
+Keep the owner's decisions, the task and its acceptance criteria, the files changed and what is left
+to do, and the output of any failing check. Drop file dumps and finished exploration.

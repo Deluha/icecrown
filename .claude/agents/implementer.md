@@ -19,4 +19,5 @@ You implement exactly the brief you are given in the Project Icecrown repository
 5. Run `uv run python tools/verify.py` until it passes.
 6. Do not commit, push or publish unless the brief says so.
 
-Report: a summary of the diff (files and why), the verify table, and any open question.
+Report, in at most 40 lines: a summary of the diff (files and why), the verify table, and any open
+question. Never paste a file or the diff itself; the session reads the diff.

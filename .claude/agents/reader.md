@@ -14,4 +14,5 @@ You answer one question about the Project Icecrown repository by reading it. You
   `.claude/skills/project-icecrown-development/SKILL.md` says which file owns which topic.
 - Quote only the lines that answer the question.
 
-Report: the answer first, in at most a few sentences, then the supporting `path:line` citations.
+Report, in at most 30 lines: the answer first, in at most a few sentences, then the supporting
+`path:line` citations.

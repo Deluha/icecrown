@@ -7,7 +7,8 @@ description: Routing table for every change to Project Icecrown — code, tests,
 
 Find the task's row, read the one file it names, and follow it. Each file is the only home of its
 facts. Product facts — the fingerprint spec, the store format, the user guide — live under `docs/`,
-and these files point there.
+and these files point there. A long reference opens with a contents line: read the section the task
+needs, not the whole file.
 
 | Task | Read |
 |---|---|

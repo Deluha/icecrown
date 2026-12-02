@@ -3,6 +3,10 @@
 What each guard under `tools/` parses and enforces. Their tests live in `tests/tools/`. Each
 checker prints one line per violation (`path:line: CODE message`) and exits 1 if there is any.
 
+Contents: [check_conventions.py](#check_conventionspy) ·
+[check_guidance_integrity.py](#check_guidance_integritypy) · [check_docs_sync.py](#check_docs_syncpy) ·
+[release_notes.py](#release_notespy) · [verify.py](#verifypy)
+
 ## check_conventions.py
 
 Parses every Python file under `src/icecrown/` with `ast` (C5 walks the whole repository). Covers

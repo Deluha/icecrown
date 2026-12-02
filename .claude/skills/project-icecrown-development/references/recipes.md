@@ -3,6 +3,9 @@
 How work is done here: finding the pattern, asking for a decision, sharing work between agents, and
 learning from review findings.
 
+Contents: [Grep before coding](#grep-before-coding) · [Decision format](#decision-format) ·
+[Roles](#roles) · [Briefs](#briefs) · [Orchestration](#orchestration) · [Lessons loop](#lessons-loop)
+
 ## Grep before coding
 
 Before writing anything new, look for what exists:
@@ -50,7 +53,9 @@ A brief is self-contained; the agent knows nothing else.
 - **Exact change** — what to add, remove or rename.
 - **Constraints** — the hard rules and ask-first items that apply; what not to touch.
 - **Acceptance criteria** — checkable statements, including `uv run python tools/verify.py` passing.
-- **Report** — what to send back: the diff summary, the verify table, open questions.
+- **Report** — what to send back: the diff summary, the verify table, open questions. A report is
+  conclusions and `path:line` pointers, never pasted files or diffs; each agent's file caps its
+  length.
 
 A reviewer brief gives the diff range (`git diff <base>..<head>`) and the acceptance criteria —
 never the author's reasoning, so the review is not anchored on it.
