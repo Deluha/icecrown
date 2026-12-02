@@ -1,9 +1,9 @@
 """PostToolUse hook: lint a Python file right after Claude Code edits it.
 
 Reads the hook payload from stdin. For an edited ``.py`` file inside the project, it runs the
-ruff installed from ``uv.lock`` in the project's ``.venv`` on that file; on a finding it prints the
-report to stderr and exits 2, which Claude Code feeds back to the session. Any other file, an
-environment that is not synced yet, or a ruff that cannot run does not block.
+ruff installed from ``uv.lock`` in the project's ``.venv`` on that file; on a finding it reports
+the capped, one-line-per-finding output back to the session. Any other file, an environment that is
+not synced yet, or a ruff that cannot run does not block.
 """
 
 from __future__ import annotations
@@ -14,7 +14,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-BLOCKING_EXIT = 2
+from _hook import block
+
 RUFF_FOUND_PROBLEMS = 1  # ruff's exit code for findings; other codes mean it could not run
 
 
@@ -44,28 +45,22 @@ def locked_ruff(project_dir: Path) -> Path | None:
 
 
 def main() -> int:
-    """Run the hook and return its exit code."""
+    """Run the hook; it always returns 0 and reports a finding through its JSON output."""
     project_dir = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd())
     path = file_to_check(sys.stdin.read(), project_dir)
     ruff = locked_ruff(project_dir)
     if path is None or ruff is None:
         return 0
     result = subprocess.run(
-        [str(ruff), "check", "--quiet", "--force-exclude", str(path)],
+        [str(ruff), "check", "--quiet", "--force-exclude", "--output-format", "concise", str(path)],
         capture_output=True,
         text=True,
         check=False,
         cwd=project_dir,
     )
-    if result.returncode == 0:
-        return 0
-    if result.returncode != RUFF_FOUND_PROBLEMS:
-        sys.stderr.write(
-            f"post_edit_check: could not run ruff ({result.stderr.strip()}); skipped\n"
-        )
-        return 0
-    sys.stderr.write(f"ruff check found problems in {path.name}:\n{result.stdout}{result.stderr}")
-    return BLOCKING_EXIT
+    if result.returncode == RUFF_FOUND_PROBLEMS:
+        block(f"ruff check found problems in {path.name}:\n{result.stdout}{result.stderr}")
+    return 0
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""The post-edit Claude Code hook: which edited files it lints."""
+"""The post-edit and session-start Claude Code hooks: what they check and how they fail open."""
 
 from __future__ import annotations
 
@@ -14,19 +14,24 @@ from typing import TYPE_CHECKING
 import pytest
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from types import ModuleType
 
 HOOK = Path(__file__).resolve().parents[2] / ".claude" / "hooks" / "post_edit_check.py"
 
 
 @pytest.fixture(scope="module")
-def hook() -> ModuleType:
+def hook() -> Iterator[ModuleType]:
     spec = importlib.util.spec_from_file_location("post_edit_check", HOOK)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    sys.path.insert(0, str(HOOK.parent))  # the hook imports its sibling module, as when run
+    try:
+        spec.loader.exec_module(module)
+        yield module
+    finally:
+        sys.path.remove(str(HOOK.parent))
 
 
 def payload(path: object) -> str:
@@ -54,9 +59,9 @@ def test_other_files_are_ignored(hook: ModuleType, tmp_path: Path) -> None:
 
 
 class FakeResult:
-    def __init__(self, returncode: int) -> None:
+    def __init__(self, returncode: int, stdout: str = "F401 unused import\n") -> None:
         self.returncode = returncode
-        self.stdout = "F401 unused import\n"
+        self.stdout = stdout
         self.stderr = ""
 
 
@@ -67,14 +72,14 @@ def fake_ruff(project: Path) -> Path:
     return ruff
 
 
-@pytest.mark.parametrize(("ruff_exit", "hook_exit"), [(0, 0), (1, 2), (2, 0)])
+@pytest.mark.parametrize(("ruff_exit", "blocks"), [(0, False), (1, True), (2, False)])
 def test_main_blocks_only_on_ruff_findings(
     hook: ModuleType,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     ruff_exit: int,
-    hook_exit: int,
+    blocks: bool,
 ) -> None:
     target = tmp_path / "x.py"
     target.write_text("import os\n", encoding="utf-8")
@@ -88,10 +93,34 @@ def test_main_blocks_only_on_ruff_findings(
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
     monkeypatch.setattr("sys.stdin", io.StringIO(payload(str(target))))
     monkeypatch.setattr(hook.subprocess, "run", run)
-    assert hook.main() == hook_exit
+    assert hook.main() == 0
     assert calls[0][0] == str(ruff)
-    err = capsys.readouterr().err
-    assert ("F401" in err) is (hook_exit == hook.BLOCKING_EXIT)
+    out = capsys.readouterr().out
+    if blocks:
+        report = json.loads(out)
+        assert report["decision"] == "block"
+        assert "F401" in report["reason"]
+    else:
+        assert out == ""
+
+
+def test_a_long_ruff_report_is_capped(
+    hook: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    target = tmp_path / "x.py"
+    target.write_text("", encoding="utf-8")
+    fake_ruff(tmp_path)
+    findings = "".join(f"x.py:{n}:1: F401 unused\n" for n in range(200))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    monkeypatch.setattr("sys.stdin", io.StringIO(payload(str(target))))
+    monkeypatch.setattr(hook.subprocess, "run", lambda *_, **__: FakeResult(1, findings))
+    assert hook.main() == 0
+    lines = json.loads(capsys.readouterr().out)["reason"].splitlines()
+    assert len(lines) == 61  # the cap, then the count of what was left out
+    assert lines[-1] == "... 141 more line(s) not shown"
 
 
 def test_main_without_a_synced_environment_does_nothing(
@@ -129,6 +158,27 @@ def test_session_start_survives_a_refused_hook_install(tmp_path: Path) -> None:
     )
     assert result.returncode == 0
     assert "git hooks were not installed" in result.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the hook is a bash script")
+def test_session_start_survives_a_failed_sync(tmp_path: Path) -> None:
+    script = HOOK.parent / "session-start.sh"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake_uv = bin_dir / "uv"
+    fake_uv.write_text('#!/bin/sh\ncase "$*" in sync*) exit 2;; esac\nexit 0\n')
+    fake_uv.chmod(0o755)
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "CLAUDE_CODE_REMOTE": "true",
+        "CLAUDE_PROJECT_DIR": str(tmp_path),
+    }
+    result = subprocess.run(
+        ["bash", str(script)], env=env, capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0
+    assert "uv sync failed" in result.stdout
+    assert "ready" not in result.stdout
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the hook is a bash script")

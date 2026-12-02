@@ -14,7 +14,11 @@ if ! command -v uv >/dev/null 2>&1; then
   exit 0
 fi
 
-uv sync --frozen --quiet
+if ! uv sync --frozen --quiet; then
+  echo "session-start: uv sync failed, so the development environment is not set up." \
+    "Run 'uv sync' to see why; an outdated uv needs 'uv self update'."
+  exit 0
+fi
 if uv run --frozen pre-commit install --hook-type pre-commit --hook-type commit-msg >/dev/null; then
   echo "Development environment ready: dependencies synced from uv.lock, git hooks installed."
 else
