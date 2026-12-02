@@ -24,8 +24,9 @@ CRASH = "Traceback (most recent call last):\n  ...\nFileNotFoundError: git\n"
 
 def stdin(payload: object) -> io.TextIOWrapper:
     """Return a stdin that holds ``payload`` as Claude Code sends it: JSON in UTF-8 bytes."""
-    raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
-    return io.TextIOWrapper(io.BytesIO(raw), encoding="cp1252")  # a Windows console's code page
+    if not isinstance(payload, bytes):
+        payload = json.dumps(payload, ensure_ascii=False).encode()  # a path is not escaped
+    return io.TextIOWrapper(io.BytesIO(payload), encoding="cp1252")  # a Windows code page
 
 
 def result(returncode: int, stdout: str = FAILING_TABLE) -> subprocess.CompletedProcess[str]:
@@ -113,6 +114,7 @@ def test_a_long_report_is_capped(
         "",  # exit 1 without the table: the verify command itself failed
         CRASH,
         FAILING_TABLE + CRASH,
+        FAILING_TABLE + "  + Exception Group " + CRASH,
     ],
 )
 def test_a_crash_is_not_reported_as_a_failing_gate(

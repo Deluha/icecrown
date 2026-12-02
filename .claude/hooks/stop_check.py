@@ -21,9 +21,12 @@ from _hook import block, edit_marker, read_payload, run
 FAST_STEPS = ("conventions", "guidance", "ruff-check", "ruff-format")
 VERIFY_FOUND_PROBLEMS = 1  # verify's exit code for a failing row, and Python's for a crash
 TABLE_START = "| Check"  # verify printed its table, so exit code 1 is a failing row
-# A checker that crashed is not a finding. Only a line that starts with the header counts: ruff
-# quotes source lines behind a line number, and a quoted line may hold these words.
-CRASH = re.compile(r"^Traceback \(most recent call last\):", re.MULTILINE)
+# A checker that crashed is not a finding. Only a line that is the header counts (an exception
+# group indents and prefixes it): ruff quotes source lines behind a line number, and a quoted line
+# may hold these words.
+CRASH = re.compile(
+    r"^\s*(?:\+ Exception Group )?Traceback \(most recent call last\):", re.MULTILINE
+)
 
 
 def edited_since_last_stop(payload: dict[str, object]) -> bool:

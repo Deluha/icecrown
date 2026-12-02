@@ -25,8 +25,9 @@ def payload(path: object) -> dict[str, object]:
 
 def stdin(payload: object) -> io.TextIOWrapper:
     """Return a stdin that holds ``payload`` as Claude Code sends it: JSON in UTF-8 bytes."""
-    raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
-    return io.TextIOWrapper(io.BytesIO(raw), encoding="cp1252")  # a Windows console's code page
+    if not isinstance(payload, bytes):
+        payload = json.dumps(payload, ensure_ascii=False).encode()  # a path is not escaped
+    return io.TextIOWrapper(io.BytesIO(payload), encoding="cp1252")  # a Windows code page
 
 
 def test_an_existing_file_in_the_project_is_the_edited_file(
@@ -153,6 +154,22 @@ def test_a_path_outside_ascii_is_read_as_utf8(
     edit(tmp_path, monkeypatch, "Á.md")  # its UTF-8 bytes are not valid in cp1252
     assert hook.main() == 0
     assert marker.is_file()
+    assert hook.read_payload(b"\xff{") == {}  # not UTF-8 at all: no payload, no error
+
+
+def test_an_edit_without_a_session_is_linted_and_leaves_no_marker(
+    hook: ModuleType,
+    marker: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    edit(tmp_path, monkeypatch, "x.py")
+    monkeypatch.setattr("sys.stdin", stdin({"tool_input": {"file_path": str(tmp_path / "x.py")}}))
+    monkeypatch.setattr(subprocess, "run", lambda *_, **__: result(1))
+    assert hook.main() == 0
+    assert json.loads(capsys.readouterr().out)["decision"] == "block"
+    assert list(marker.parent.iterdir()) == []
 
 
 @pytest.mark.parametrize(
