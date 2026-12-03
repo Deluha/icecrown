@@ -2,6 +2,10 @@
 
 The gates every change passes, where each one runs, and the support matrix.
 
+Contents: [Verify](#verify) · [Gates](#gates) · [Tests](#tests) · [Support matrix](#support-matrix) ·
+[CI workflows](#ci-workflows) · [Hooks](#hooks) · [Supply chain](#supply-chain) ·
+[Repository settings](#repository-settings)
+
 ## Verify
 
 ```bash
@@ -93,11 +97,23 @@ at the top of each workflow.
   `check_guidance_integrity.py` (when Markdown, `.claude/` or `evals/` change); the commit-msg stage
   runs `check_docs_sync.py --commit-msg` on every commit. Python tools run from `uv.lock`
   through `uv run --frozen`, so their versions never drift from CI.
-- **Claude Code hooks** (`.claude/hooks/`): `session-start.sh` syncs the environment and installs
-  the git hooks in cloud sessions (skip with `ICECROWN_SKIP_DEV_SETUP=1`); `post_edit_check.py`
-  runs the ruff in the project's `.venv` (installed from `uv.lock`) on a Python file after an edit
-  and reports a finding back to the session. Without a synced `.venv`, or when ruff cannot run, it
-  does nothing.
+- **Claude Code hooks** (`.claude/hooks/`, wired in `.claude/settings.json`):
+  - `session-start.sh` syncs the environment and installs the git hooks in cloud sessions (skip with
+    `ICECROWN_SKIP_DEV_SETUP=1`). If the sync fails (an outdated `uv`, say), it says so and the
+    session starts without the environment.
+  - `post_edit_check.py` runs the ruff in the project's `.venv` (installed from `uv.lock`) on a
+    Python file after an edit and reports a finding back to the session, one line per finding. For
+    any edited project file it leaves a marker in the temporary directory, named after the session.
+  - `stop_check.py` runs the fast rows of the verify command (`conventions`, `guidance`,
+    `ruff-check`, `ruff-format`) when the session is about to end a turn in which it edited a file
+    (the marker; a change made only through the shell is not seen), and blocks the stop once on a
+    failing row. It never runs `mypy`, `docs-sync` or the tests. The rows look at the whole working
+    tree, so a finding may predate the session or belong to another one working in the same tree;
+    a turn that was interrupted leaves its marker for the session's next stop.
+  - Both checks report through `_hook.py`: at most 60 lines, as JSON on stdout, always exiting 0.
+    They fail open: without a synced `.venv`, when the tool cannot run, takes over 45 seconds or
+    crashes, or when `uv` itself fails (the commands end in `|| true`, because `uv` exits 2 on its
+    own errors and Claude Code reads that as a block), they do nothing.
 
 ## Supply chain
 

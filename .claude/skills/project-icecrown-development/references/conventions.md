@@ -3,6 +3,9 @@
 The rules every code change follows. `CLAUDE.md` carries their short form; this file is the full
 form. What a checker enforces mechanically is in [checkers.md](checkers.md).
 
+Contents: [Hard rules](#hard-rules) · [Ask first](#ask-first) · [Module layout](#module-layout) ·
+[Error handling](#error-handling) · [Typing](#typing) · [Simplicity audit](#simplicity-audit)
+
 ## Hard rules
 
 **R1 — Registries are imported, never hardcoded.** Sources, logical types and format versions each

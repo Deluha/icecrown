@@ -1,7 +1,7 @@
 # Changing guidance
 
-Guidance is `CLAUDE.md`, everything under `.claude/` and `evals/`. Changes to `CLAUDE.md`,
-`.claude/settings.json`, `.claude/agents/` and `.claude/hooks/` are ask-first items.
+Guidance is `CLAUDE.md`, everything under `.claude/` and `evals/`. Which of these files are gated is
+on the [ask-first list](../conventions.md#ask-first).
 
 1. **Ask first** for a gated file, in the [decision format](../recipes.md#decision-format).
 2. Put each fact in the one file that owns it (the [routing table](../../SKILL.md)); link to it

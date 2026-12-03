@@ -20,4 +20,5 @@ You review a diff in the Project Icecrown repository. You did not write it and y
 
 Report: findings ranked most severe first, each with `path:line`, what is wrong, a concrete failure
 scenario, and a suggested fix. Separate confirmed findings from suspicions. Say plainly if you found
-nothing.
+nothing. Keep it to about 60 lines: a few lines per finding, no pasted diff or file, and the verify
+table only if a row fails. Never drop a finding to fit; shorten the minor ones to one line each.
