@@ -11,9 +11,9 @@ Three marks show how firm a value is:
   design), and accepted by the owner the same day. It binds like a *proposed* default.
 - *suggested* — drafted by the review of 2026-12-23 and **not accepted**. It binds nothing, and where it
   differs from the text around it, that text stands. The sign-off of the phase it is listed under puts it
-  to the owner like an item with no default; S1 to S3 come before Phase 1 starts. Accepted, it is folded
-  into the text and dated; refused, it is deleted. Each one carries a number (S1, S2, …) and a
-  [confidence label](.claude/skills/project-icecrown-development/references/recipes.md#decision-format).
+  to the owner like an item with no default. Accepted, it is folded into the text and dated, as S1 to S9
+  were on 2026-12-23; refused, it is deleted. Each one carries a number (S10, S11, …) and a [confidence
+  label](.claude/skills/project-icecrown-development/references/recipes.md#decision-format).
 
 ## What Project Icecrown is
 
@@ -35,9 +35,10 @@ Audience: data engineers and analysts with Arrow, pandas or SQL pipelines who wa
 without a data platform. Form: a Python library, an `icecrown` command and a pytest plugin. No server, no
 account, no network access.
 
-What sets it apart (*revised*): the baseline is a small, hash-only text file committed next to the code,
-and the same data gives the same fingerprint whether it arrives as a DataFrame, a CSV, a Parquet file or
-a SQL result. The fingerprint is a published specification with test vectors, so a result can be checked
+What sets it apart (*revised*; the promise qualified by the owner, 2026-12-23): the baseline is a small,
+hash-only text file committed next to the code, and the same logical data, with the same column names and
+logical types, gives the same fingerprint whether it arrives as a DataFrame, a CSV, a Parquet file or a
+SQL result. The fingerprint is a published specification with test vectors, so a result can be checked
 independently of this library. Phase 0 sign-off includes a short written comparison with the existing
 tools (DataFrame comparison libraries, snapshot-testing plugins, database diff tools, validation
 frameworks, versioned table formats) to confirm that position before code is written.
@@ -114,19 +115,9 @@ Accepted as proposed (owner, 2026-11-25):
 - **Two format versions.** The store-format version (file layout; migratable) and the fingerprint-spec
   version (how bytes are hashed; an older spec stays readable or gives a clear "freeze again" error) are
   separate, both written from the first commit. Migrations are owed only from the 0.1.0 tag on.
-- **Compatibility promise.** What is public (`__all__`, the exception hierarchy, the CLI, the store
-  format, the fingerprint spec), what 0.x may break and how a deprecation is announced is written down
-  in Phase 0 and published with the release.
-
-*Suggested* (review of 2026-12-23), for the owner before Phase 1 starts:
-
-- **S1 — Qualify the headline promise.** Say "the same logical data, *with the same column names and
-  logical types*, gives the same fingerprint whether it arrives as …". A CSV carries no types, and pandas
-  turns an integer column with a null into floats, so the unqualified promise cannot hold. Changes the
-  opening of this file, `README.md` and `docs/index.md`. Confidence: high.
-- **S2 — Point to the compatibility promise instead of listing it.** `docs/compatibility.md` also names
-  the pytest plugin, `icecrown.toml` and the JSON report as public; the list above does not. Replace the
-  bracketed list with a link, so the fact has one home. Confidence: high.
+- **Compatibility promise.** What is public, what 0.x may break and how a deprecation is announced is
+  written down in Phase 0, in [docs/compatibility.md](docs/compatibility.md), and published with the
+  release.
 
 ### Status
 
@@ -280,8 +271,9 @@ Confirmed at sign-off (owner, 2026-11-26):
 - **The PyPI name.** A pending trusted publisher does not reserve a name, so after the TestPyPI
   rehearsal `0.1.0.dev0` is also published to PyPI (pip skips pre-releases by default).
 
-Owner steps still open. Commits 1, 10, 11 and 13 and the sign-off above rely on them, and no session can
-take them. State checked on 2026-12-23.
+Owner steps still open, both due before the Phase 1 pull request merges (owner, 2026-12-23). Commits 1,
+10, 11 and 13 and the sign-off above rely on them, and no session can take them. State checked on
+2026-12-23.
 
 - **The repository settings.** No ruleset is imported, so `main` is unprotected, and private
   vulnerability reporting is off although `SECURITY.md` sends reporters there. The list is in
@@ -291,11 +283,6 @@ take them. State checked on 2026-12-23.
   [releasing.md](.claude/skills/project-icecrown-development/references/workflows/releasing.md#one-time-setup-owner).
   Whether the environments and the pending publishers exist was not checked.
 
-*Suggested* (review of 2026-12-23):
-
-- **S3 — Give both steps a deadline.** Recommended: before the Phase 1 pull request merges. Confidence:
-  high.
-
 ### Phase 1 — Frostmourne: soul capture and the Frozen Throne
 
 The lead feature. After this phase the Python API can freeze a table and say whether another one matches.
@@ -303,15 +290,15 @@ The lead feature. After this phase the Python API can freeze a table and say whe
 | Commit | Content |
 |---|---|
 | 1 | The fingerprint specification, written before the code (`docs/`): the logical type model, the canonical byte form of each type, the row encoding, the combination of row hashes, and test vectors. Spec version 1. |
-| 2 | Logical types on Arrow: integer, float, boolean, string, binary, date, time, timestamp (naive and zone-aware are distinct types), duration, decimal, null. The value is hashed, not its storage width: the same integer hashes the same as int8 or int64; dictionary-encoded columns are decoded. Refused with a clear error: nested types, columns of mixed type, duplicate or non-string column names. |
+| 2 | Logical types on Arrow: integer, float, boolean, string, binary, date, time, timestamp (naive and zone-aware are distinct types), duration, decimal, null. The value is hashed, not its storage width: the same integer hashes the same as int8 or int64, and float16 and float32 are widened exactly to float64; dictionary-encoded columns are decoded. Refused with a clear error: nested types, columns of mixed type, duplicate or non-string column names. |
 | 3 | Canonicalisation, vectorised and batched: one canonical byte form per cell, each with a type tag and a length prefix, so no two different rows share an encoding. |
 | 4 | Row hashes and the content fingerprint: cells are bound to their column names and hashed in sorted-name order; the order-insensitive fingerprint is the sum of the row hashes modulo 2^256, finalised with the row count and the schema fingerprint, so duplicate rows count; an order-sensitive mode on request. |
-| 5 | Schema fingerprint: column names and logical types. Storage width, column order and observed nullability are recorded beside it but are not part of the hash. |
+| 5 | Schema fingerprint: column names and logical types. Storage width, time zone, decimal scale, column order and observed nullability are recorded beside it but are not part of the hash. |
 | 6 | The soul: the baseline object (store-format version, spec version, name, schema, row count, schema and content fingerprints, one fingerprint per column, capture options) with a stable JSON form — sorted keys, LF line endings, no timestamp, no user or machine name. |
 | 7 | The Frozen Throne: `.icecrown/snapshots/<name>.json`, one file per snapshot, which *is* the accepted baseline; snapshot names validated (no path traversal, safe on case-insensitive and Windows file systems); atomic writes. |
-| 8 | Optional frozen copy: a Parquet file under `.icecrown/frozen/`, named by the content fingerprint (not by its file bytes), written only on request, verified against the fingerprint when read. |
-| 9 | Public API: `freeze(table, name, …)` and `verify(table, name, …)` returning a result object, `Soul`, the exception hierarchy; the pandas adapter behind the optional extra, which refuses a non-default index unless the caller says whether it is data. |
-| 10 | Tests: the spec's test vectors; cross-platform golden fingerprints pinned across the CI matrix; property-based tests (row permutation never changes the fingerprint, a duplicated row always does, the same logical data through numpy-backed pandas, nullable pandas and Arrow gives the same fingerprint, a frozen copy reads back to its own fingerprint). |
+| 8 | Optional frozen copy: `.icecrown/frozen/<name>.parquet`, named after its snapshot and replaced with its baseline, written only on request, verified against the fingerprint when read. |
+| 9 | Public API: `freeze(table, name, …)`, with an optional schema, and `verify(table, name, …)` returning a result object, `Soul`, the exception hierarchy; the pandas adapter behind the optional extra, which refuses a non-default index unless the caller says whether it is data. |
+| 10 | Tests: the spec's test vectors; cross-platform golden fingerprints pinned across the CI matrix; property-based tests (row permutation never changes the fingerprint, a duplicated row always does, the same logical data through numpy-backed pandas, nullable pandas and Arrow, with a declared schema, gives the same fingerprint, a frozen copy reads back to its own fingerprint). |
 | 11 | Benchmark suite (opt-in, not a CI gate) with a recorded throughput baseline. |
 | 12 | Docs and changelog entry. |
 
@@ -338,51 +325,36 @@ Agreed design:
   two apart so one `.gitignore` line does it.
 - The fingerprint depends on the data and the capture options only — not on the file it came from, the
   capture time or the machine.
-- A capture option that changes the fingerprint (rounding, order sensitivity, NaN handling, index
-  handling) is recorded in the baseline file. `verify` uses the recorded options; an explicit argument
-  that conflicts with them is an error, never a silent override.
+- A capture option that changes the fingerprint (a declared schema, rounding, order sensitivity, NaN
+  handling, index handling) is recorded in the baseline file. `verify` uses the recorded options; an
+  explicit argument that conflicts with them is an error, never a silent override.
 - `freeze` creates a baseline and refuses to replace an existing one; replacing is `accept` (Phase 5).
 
-*Suggested* (review of 2026-12-23), to settle before the specification in commit 1 is written. S5 to S8
-change the fingerprint specification, S9 the store layout, and S4 the tests, the public API and the
-baseline. S11 below relies on S4.
+Decided (owner, 2026-12-23):
 
-- **S4 — Let the caller pass a schema, and reword the cross-source property test (commit 10).** Without a
-  schema, numpy-backed pandas does not always agree with nullable pandas and Arrow. An integer column
-  with a null becomes float, and some columns that are empty or hold only nulls lose their type (dates,
-  times, decimals and binary among them). Recommended: an optional schema argument on `freeze`, recorded
-  in the baseline as a capture option, so `verify` reuses it. The test then always passes one and keeps
-  integers within ±2^53, the range a float holds exactly, in columns that hold a null; a second test pins
-  what happens without a schema. The cost: a schema can hide a column that turned from integer to float,
-  so `verify` reports, as information, each column whose incoming type the schema changed. S6 and S11
-  rely on this item. Confidence: medium.
-- **S5 — Say whether the time zone and the decimal scale are hashed.** They are "recorded in the schema",
-  but commit 5 hashes only names and logical types. Options: record them beside the hash, like storage
-  width, so equal instants and equal amounts match across sources; or hash them, so a changed zone or
-  scale is drift. Recommended: record them, and report a change as information. Confidence: medium.
-- **S6 — Define a column that is empty or holds only nulls.** Its type is often lost: it arrives as
-  Arrow's `null` type from pandas objects, from a Parquet file pandas wrote from them, and from a SQLite
-  query, which reports no column types. It keeps its type where the source declares one. Options: `null`
-  is a type of its own and matches only itself; or such a column matches any type. Recommended: the
-  first, with the schema of S4 as the way to state the type. The second would report a match between
-  types that differ. The cost: a column that is empty on one run and not on the next also reads as
-  retyped. Confidence: low.
-- **S7 — Define float width.** Commit 2 hashes the value, not its storage width, but gives an example for
-  integers only. Recommended: widen float16 and float32 to float64 exactly and hash that, so 0.5 matches
-  in every width and 0.1 does not, because the stored values differ. Confidence: high.
-- **S8 — Specify how a column fingerprint is combined.** Recommended: the same order-insensitive sum as
-  the content fingerprint. Then a value swapped between two rows moves the content but no column, so
-  `verify` needs a message for that case: "the same values, paired differently across rows". It can say
-  so only when the baseline holds column fingerprints; an order-sensitive snapshot also needs a message
-  for reordered rows. Confidence: medium.
-- **S9 — Name a frozen copy after its snapshot.** With rounding on, or with NaN and null treated as one,
-  two datasets with different values can share a content fingerprint, and so a file name (commit 8): one
-  snapshot's copy can then hold another's values and still pass its check. Each accepted change also
-  leaves the old copy behind, and clean-up is only planned for Sindragosa. Options: `<name>.parquet`,
-  replaced with its baseline; or `<name>` plus the fingerprint, which keeps old copies and needs a
-  clean-up command. Recommended: `<name>.parquet`. The cost: after a branch switch an ignored copy can be
-  out of date, which the check on reading reports unless the two fingerprints are equal. Confidence:
-  medium.
+- **Declared schema.** `freeze` takes an optional schema, because without one numpy-backed pandas does
+  not always agree with nullable pandas and Arrow: an integer column with a null becomes float, and some
+  columns that are empty or hold only nulls lose their type (dates, times, decimals and binary among
+  them). A schema can hide a column that turned from integer to float, so `verify` reports, as
+  information, each column whose incoming type the schema changed.
+- **The cross-source test (commit 10).** It always declares a schema, and keeps integers within ±2^53,
+  the range a float holds exactly, in columns that hold a null. A second test pins what happens without a
+  schema.
+- **Time zone and decimal scale.** Recorded, not hashed, so equal instants and equal amounts match across
+  sources; a change in either is reported as information.
+- **A column of Arrow type `null`.** An empty or all-null column whose source declares no type arrives as
+  `null`, which is a logical type of its own and matches only itself. Such a column therefore reads as
+  retyped once it holds values, unless a declared schema gives its type.
+- **Floats.** After widening, 0.5 matches in every width and 0.1 does not, because the stored values
+  differ.
+- **Column fingerprints.** Each is the same order-insensitive sum as the content fingerprint. A value
+  swapped between two rows therefore moves the content but no column. When the baseline holds column
+  fingerprints, `verify` says so: "the same values, paired differently across rows". An order-sensitive
+  snapshot has a message for reordered rows.
+- **Frozen copy name.** With rounding on, or with NaN and null treated as one, two datasets with
+  different values can share a content fingerprint, so a copy named by it could hold another snapshot's
+  values. Named after its snapshot, an ignored copy can be out of date after a branch switch; the check
+  on reading reports that unless the two fingerprints are equal.
 
 ### Phase 2 — Gunship Battle: sources, the command and the basic gate
 
@@ -414,9 +386,9 @@ with no baseline (*proposed*: fail, and say how to freeze); *revised*, replacing
 - **S11 — Say how CSV types are found at `freeze`.** Commit 2 rules out silent inference but still speaks
   of the schema "found". Arrow's own inference reads `001` as the integer 1. Options: declared types,
   with every other column read as text; or inference that `freeze` prints and records. Recommended: the
-  first, declared in `icecrown.toml` or through the schema argument of S4, and applied while the file is
-  parsed, because a later cast cannot bring `001` back. It never loses a value, but an undeclared number
-  column does not match its DataFrame. Confidence: medium.
+  first, declared in `icecrown.toml` or through the schema argument of `freeze` (Phase 1), and applied
+  while the file is parsed, because a later cast cannot bring `001` back. It never loses a value, but an
+  undeclared number column does not match its DataFrame. Confidence: medium.
 - **S12 — Give an internal error its own exit code.** Python exits with 1 on an uncaught exception, and 1
   means drift here, so a crash would read as drift. Recommended: add 5, "unexpected internal error";
   codes 0 to 4 stay as they are. One gap remains: a failure while the package itself loads, such as a
@@ -436,7 +408,7 @@ with no baseline (*proposed*: fail, and say how to freeze); *revised*, replacing
 | Commit | Content |
 |---|---|
 | 1 | The finding model shared by every diff and by `verify` (kind, severity, column, before, after) and its console rendering: summary first, bounded in length. `verify` from Phase 2 moves onto it. |
-| 2 | Schema comparison of two souls: columns added, removed, retyped, reordered; storage width and nullability changes reported as information. |
+| 2 | Schema comparison of two souls: columns added, removed, retyped, reordered; storage width, time zone, decimal scale and nullability changes reported as information. |
 | 3 | `icecrown diff --schema` and the API `diff_schema`. |
 | 4 | Docs and changelog entry. |
 
