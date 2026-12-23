@@ -8,18 +8,16 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, fields
-from typing import TYPE_CHECKING, NamedTuple, NoReturn, TypeGuard, TypeVar
+from typing import NamedTuple, NoReturn, TypeGuard, TypeVar
 
 import pyarrow as pa  # type: ignore[import-untyped]  # pyarrow ships no type information
 
-from icecrown._errors import BaselineFormatError, OptionError
+from icecrown._errors import BaselineFormatError, DeclaredSchemaError, OptionError
 from icecrown._fingerprint import fingerprint
 from icecrown._types import LogicalType, convert, plain_type, prepare, storage_name, type_named
 from icecrown._versions import FINGERPRINT_SPEC_VERSION, STORE_FORMAT_VERSION
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
 
 _MOST_PLACES = 15
 _HASH = re.compile(r"[0-9a-f]{64}")
@@ -42,7 +40,8 @@ class CaptureOptions:
 
     Attributes:
         schema: The Arrow type to convert each named column to, or None when no type is declared. A
-            dictionary or run-end encoded type is replaced by the type of its values.
+            dictionary or run-end encoded type is replaced by the type of its values, and a schema
+            without columns by None.
         rounding: The number of decimal places, from 0 to 15, of each float column to round.
         row_order: Whether the order of the rows counts.
         column_order: Whether the order of the columns counts.
@@ -50,8 +49,9 @@ class CaptureOptions:
         index: For pandas, whether the index is data; None when the caller did not say.
 
     Raises:
-        OptionError: If a number of decimal places is not an integer from 0 to 15, a declared type
-            is not a `pyarrow.DataType`, or any other option is not a bool (or None, for `index`).
+        OptionError: If the rounding is not a mapping, a number of decimal places is not an integer
+            from 0 to 15, a declared type is not a `pyarrow.DataType`, or any other option is not a
+            bool (or None, for `index`).
     """
 
     schema: Mapping[str, pa.DataType] | None = None
@@ -63,12 +63,17 @@ class CaptureOptions:
 
     def __post_init__(self) -> None:
         """Check the options, and keep copies that a later change by the caller cannot reach."""
-        for option in ("row_order", "column_order", "nan_is_null", "index"):
-            given = getattr(self, option)
-            if type(given) is not bool and not (option == "index" and given is None):
-                allowed = "True, False or None" if option == "index" else "True or False"
-                msg = f"The option {option} is {given!r}, which is not a bool. Give {allowed}."
-                raise OptionError(msg)
+        for option in ("row_order", "column_order", "nan_is_null"):
+            require_bool(option, getattr(self, option))
+        if self.index is not None:
+            require_bool("index", self.index, allowed="True, False or None")
+        rounding: object = self.rounding
+        if not isinstance(rounding, Mapping):
+            msg = (
+                f"The rounding is {self.rounding!r}, which does not say what column it is for. "
+                'Give the decimal places of each column to round, such as {"amount": 2}.'
+            )
+            raise OptionError(msg)
         for name, places in self.rounding.items():
             if not _is_places(places):
                 msg = (
@@ -86,7 +91,7 @@ class CaptureOptions:
                     )
                     raise OptionError(msg)
             plain = {name: plain_type(arrow) for name, arrow in self.schema.items()}
-            object.__setattr__(self, "schema", plain)
+            object.__setattr__(self, "schema", plain or None)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -198,20 +203,24 @@ class Capture:
             types.
         row_hashes: The hash of each row, in table order, as `fixed_size_binary[32]`, or None when
             they are not kept.
+        unfit: Why each column that does not fit the type declared for it does not, by its name.
+            Such a column was hashed as it arrived.
     """
 
     soul: Soul
     values: pa.Table
     row_hashes: pa.ChunkedArray | None
+    unfit: Mapping[str, str]
 
 
-def capture(
+def capture(  # noqa: PLR0913  # the switches of a capture, by keyword
     table: pa.Table,
     name: str,
     options: CaptureOptions,
     *,
     column_fingerprints: bool,
     keep_row_hashes: bool = False,
+    keep_unfit: bool = False,
 ) -> Capture:
     """Capture the soul of a table.
 
@@ -223,22 +232,32 @@ def capture(
         options: The capture options.
         column_fingerprints: Whether to compute the fingerprint of each column.
         keep_row_hashes: Whether to return the hash of each row.
+        keep_unfit: Whether to hash a column that does not fit its declared type as it arrived, and
+            to say so in the result, instead of raising.
 
     Raises:
         UnsupportedDataError: If a column name is duplicated, or a column's type or a value cannot
             be fingerprinted.
-        DeclaredSchemaError: If a column does not fit the type declared for it.
+        DeclaredSchemaError: If a column does not fit the type declared for it, unless `keep_unfit`
+            is given.
     """
     declared = options.schema or {}
+    unfit: dict[str, str] = {}
     prepared = prepare(table)
     for index, column_name in enumerate(prepared.column_names):
         if column_name in declared:
-            column = convert(
-                column_name,
-                prepared.column(index),
-                declared[column_name],
-                nan_is_null=options.nan_is_null,
-            )
+            try:
+                column = convert(
+                    column_name,
+                    prepared.column(index),
+                    declared[column_name],
+                    nan_is_null=options.nan_is_null,
+                )
+            except DeclaredSchemaError as err:
+                if not keep_unfit:
+                    raise
+                unfit[column_name] = str(err)
+                continue
             prepared = prepared.set_column(index, column_name, column)
     result = fingerprint(
         prepared,
@@ -272,7 +291,23 @@ def capture(
         schema_fingerprint=result.schema,
         content_fingerprint=result.content,
     )
-    return Capture(soul, prepared, result.row_hashes)
+    return Capture(soul, prepared, result.row_hashes, unfit)
+
+
+def require_bool(option: str, given: object, *, allowed: str = "True or False") -> None:
+    """Refuse a value of an option that is not a bool.
+
+    Args:
+        option: The name of the option, for the error message.
+        given: The value.
+        allowed: What the message says to give.
+
+    Raises:
+        OptionError: If the value is not a bool.
+    """
+    if type(given) is not bool:
+        msg = f"The option {option} is {given!r}, which is not a bool. Give {allowed}."
+        raise OptionError(msg)
 
 
 def _is_places(value: object) -> TypeGuard[int]:

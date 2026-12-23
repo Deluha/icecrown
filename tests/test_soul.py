@@ -124,6 +124,13 @@ def test_a_rounding_that_is_not_a_number_of_places_is_refused(places: Any) -> No
     assert repr(places) in str(caught.value)
 
 
+@pytest.mark.parametrize("given", [2, None, [("amount", 2)]])
+def test_a_rounding_that_is_not_a_mapping_is_refused(given: Any) -> None:
+    with pytest.raises(OptionError) as caught:
+        CaptureOptions(rounding=given)
+    assert f"The rounding is {given!r}" in str(caught.value)
+
+
 @pytest.mark.parametrize(
     ("option", "given", "allowed"),
     [
@@ -153,6 +160,10 @@ def test_a_declared_encoding_is_recorded_as_the_type_of_its_values() -> None:
     schema = {"a": dictionary, "b": pa.run_end_encoded(pa.int32(), dictionary), "c": pa.int8()}
     options = CaptureOptions(schema=schema)
     assert options == CaptureOptions(schema={"a": pa.string(), "b": pa.string(), "c": pa.int8()})
+
+
+def test_a_schema_without_columns_is_no_schema() -> None:
+    assert CaptureOptions(schema={}) == CaptureOptions()
 
 
 def test_the_options_do_not_follow_a_later_change_by_the_caller() -> None:
@@ -266,6 +277,20 @@ def test_a_column_that_does_not_fit_its_declared_type_is_refused() -> None:
     with pytest.raises(DeclaredSchemaError, match='"order_id"') as caught:
         take(ORDERS, CaptureOptions(schema={"order_id": pa.int8()}))
     assert "100" not in str(caught.value)
+
+
+def test_a_column_that_does_not_fit_can_be_kept_as_it_arrived() -> None:
+    table = pa.table({"a": ["x"], "b": [1], "c": [2]})
+    options = CaptureOptions(schema={"a": pa.int64(), "b": pa.float64()})
+    kept = capture(table, "orders", options, column_fingerprints=True, keep_unfit=True)
+    assert list(kept.unfit) == ["a"]
+    with pytest.raises(DeclaredSchemaError) as caught:
+        capture(table, "orders", options, column_fingerprints=True)
+    assert kept.unfit["a"] == str(caught.value)
+    assert [column.type for column in kept.soul.columns] == ["string", "float", "integer"]
+    assert kept.values.column("a").equals(table.column("a"))
+    assert kept.soul.columns[0].fingerprint == take(table).columns[0].fingerprint
+    assert not capture(ORDERS, "orders", options, column_fingerprints=True, keep_unfit=True).unfit
 
 
 def test_the_values_are_those_hashed_before_rounding() -> None:

@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 _PER_SECOND = {"s": 1, "ms": 1_000, "us": 1_000_000, "ns": 1_000_000_000}
 _NAN_PATTERN = 0x7FF8 << 48
-_MAX_INT64 = pa.scalar(2**63 - 1, pa.uint64())
+_MAX_INT64 = 2**63 - 1
 _MAX_LENGTH = 2**32 - 1
 
 
@@ -111,7 +111,9 @@ def _integer(array: pa.Array) -> pa.Array:
     if not pa.types.is_uint64(array.type):
         return _raw(array.cast(pa.int64()))
     values = _raw(array)
-    return pc.if_else(pc.greater(array, _MAX_INT64), _join(values, b"\x00"), values)
+    # Made here, because pa.scalar imports pandas, which `import icecrown` must not.
+    is_large = pc.greater(array, pa.scalar(_MAX_INT64, pa.uint64()))
+    return pc.if_else(is_large, _join(values, b"\x00"), values)
 
 
 def _float(array: pa.Array) -> pa.Array:

@@ -20,13 +20,13 @@ points. Planned modules carry the phase that adds them.
 | `_soul.py` | Frostmourne | The `Soul` baseline object and its stable JSON form | 1 |
 | `_store.py` | Frozen Throne | `.icecrown/` layout, snapshot names, atomic writes | 1 |
 | `_frozen.py` | Frozen Throne | Optional frozen copies (Parquet) | 1 |
-| `_sources/` | Gunship Battle | The source registry and one module per adapter | 2 |
+| `_sources/` | Gunship Battle | The source registry and one module per adapter | 1, 2 |
 | `_config.py` | Gunship Battle | `icecrown.toml` | 2 |
 | `__main__.py` | Gunship Battle | The `icecrown` command (entry point, flow only) | 2 |
 | `_findings.py` | Lord Marrowgar | The finding model and its console rendering | 3 |
 | `_schema_diff.py` | Lord Marrowgar | Schema comparison of two souls | 3 |
 | `_row_diff.py` | Blood Prince Council | Keyed reconciliation and value diff | 4 |
-| `_gate.py` | Deathbringer Saurfang | `verify` / `accept` decisions with tolerances | 5 |
+| `_gate.py` | Deathbringer Saurfang | `freeze` and `verify`; `accept` and tolerances | 1, 5 |
 | `pytest_plugin.py` | Deathbringer Saurfang | The `frostmourne` fixture (entry point, flow only) | 5 |
 | `_reports/` | Lady Deathwhisper | Markdown and JSON reports | 6 |
 | `_suite.py` | The Lich King | Running every declared snapshot as one | 7 |

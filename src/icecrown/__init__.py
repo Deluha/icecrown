@@ -6,7 +6,38 @@ columns and values moved when it changed.
 
 from importlib.metadata import version as _version
 
+from icecrown._errors import (
+    BaselineExistsError,
+    BaselineFormatError,
+    BaselineNotFoundError,
+    DeclaredSchemaError,
+    FrozenCopyError,
+    IcecrownError,
+    OptionError,
+    SnapshotNameError,
+    UnsupportedDataError,
+)
+from icecrown._gate import VerifyResult, freeze, verify
+from icecrown._soul import CaptureOptions, Column, Soul
+
 __version__: str = _version("icecrown")
 """The installed version of the package, read from its distribution metadata."""
 
-__all__ = ["__version__"]
+__all__ = [
+    "BaselineExistsError",
+    "BaselineFormatError",
+    "BaselineNotFoundError",
+    "CaptureOptions",
+    "Column",
+    "DeclaredSchemaError",
+    "FrozenCopyError",
+    "IcecrownError",
+    "OptionError",
+    "SnapshotNameError",
+    "Soul",
+    "UnsupportedDataError",
+    "VerifyResult",
+    "__version__",
+    "freeze",
+    "verify",
+]

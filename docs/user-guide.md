@@ -1,8 +1,8 @@
 # User guide
 
 ```{note}
-This guide grows with each phase of the roadmap. It will cover installation, freezing a dataset,
-verifying it in CI, reading a diff, and accepting an intended change.
+This guide grows with each phase of the roadmap. It will also cover verifying in CI, reading a diff,
+and accepting an intended change.
 ```
 
 ## Installation
@@ -13,3 +13,94 @@ pip install icecrown
 
 The only runtime dependency is `pyarrow`. The pandas adapter and the SQL source are optional extras:
 `pip install "icecrown[pandas]"` and `pip install "icecrown[sql]"`.
+
+## Freeze and verify
+
+`freeze` records the fingerprints of a table as the baseline of a snapshot, and `verify` compares
+another table with it. Both take a `pyarrow.Table` or a `pandas.DataFrame`.
+
+```python
+import icecrown
+
+icecrown.freeze(orders, "orders", rounding={"amount": 2})
+
+result = icecrown.verify(todays_orders, "orders")
+if not result:
+    print(result)
+```
+
+```text
+orders: drift. 1200 rows, as in the baseline.
+  changed: amount
+  note: paid_at time zone was Europe/Paris, now UTC
+```
+
+The baseline is the file `.icecrown/snapshots/orders.json`, which belongs in version control; the
+[store format](reference/store-format.md) describes it. `freeze` never replaces a baseline: delete
+the file to freeze the snapshot again. When it refuses anything, it writes nothing.
+
+### Options
+
+| Argument of `freeze` | Default | Meaning |
+|---|---|---|
+| `schema` | `None` | A `pyarrow.Schema` with the types to convert the named columns to before hashing |
+| `rounding` | `None` | The number of decimal places, 0 to 15, of each float column to round |
+| `row_order` | `False` | Whether the order of the rows counts |
+| `column_order` | `False` | Whether the order of the columns counts |
+| `nan_is_null` | `True` | Whether a NaN is a missing value |
+| `index` | `None` | Whether the [index of a DataFrame](#dataframes) is data |
+| `column_fingerprints` | `True` | Whether to record a fingerprint of each column, which names the columns that changed |
+| `frozen_copy` | `False` | Whether to keep the values too, in `.icecrown/frozen/`, which stays out of version control |
+| `directory` | `".icecrown"` | The store folder |
+
+`verify` uses the options that the baseline recorded, so it needs only the table, the name and the
+`directory`. It accepts the first six as well, and raises an `OptionError` when one differs from the
+recorded value.
+
+### The result
+
+Drift is a result, not an exception. The result is true when the table matches, `str(result)` is the
+report above, and these attributes hold its parts:
+
+| Attribute | Holds |
+|---|---|
+| `matches` | Whether the fingerprints are equal and every column fits its declared type |
+| `baseline`, `actual` | What was recorded of the frozen table, and the same of this one |
+| `changed_columns` | Columns with other values, or, when the number of rows changed, every column that kept its type |
+| `added_columns`, `removed_columns` | Columns that only this table has, or only the baseline |
+| `retyped_columns` | Columns of another logical type, such as a float that was an integer |
+| `unfit_columns` | Columns that do not fit the type that the schema declares |
+| `notes` | What else is worth knowing, such as another time zone or decimal scale; there can be notes on a match too |
+
+A table can drift without a changed column: the same values, paired differently across rows, are
+reported as a note.
+
+Data that cannot be fingerprinted, an invalid option and a missing baseline raise an error. Every
+error derives from `icecrown.IcecrownError`.
+
+### DataFrames
+
+A DataFrame and an Arrow table with the same data and types have the same fingerprints. pandas has no
+type of its own for some data, which then arrives as another type:
+
+- Integers with a missing value are floats in pandas.
+- An `object` column that is empty or has only missing values has no type at all.
+
+For these, declare the type with `schema`, or give the column a nullable pandas type such as `Int64`
+or `string`.
+
+A DataFrame is refused when Arrow would change a value:
+
+- **Column names** must be strings.
+- **The index** is dropped when it is the default one: the integers 0, 1, 2 and so on, without a
+  name. For any other, also one of floats or an empty one of objects, say whether it is data:
+  `index=True` makes each level a column, for which every level needs a name, and `index=False` drops
+  it.
+- **Missing values** in an `object` column are `None`, `NaT`, `pandas.NA` and the `NaN` of Python and
+  of `decimal.Decimal`. The `NaN` of a NumPy `float16` or `float32` stays a NaN, as every NaN in a
+  column of floats does, and `nan_is_null` decides whether it is missing.
+- **An `object` column** must hold one Python type. Datetimes must all have a time zone or all have
+  none, and a `time` must have none. A UTC offset with a fraction of a second is refused, and so may
+  be one with seconds: convert those datetimes to UTC. `pandas.Timestamp` and `pandas.Timedelta`
+  objects with nanoseconds must first be converted with `pandas.to_datetime` or
+  `pandas.to_timedelta`.
