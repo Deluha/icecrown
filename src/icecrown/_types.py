@@ -70,13 +70,15 @@ _ARROW_TYPES: tuple[tuple[Callable[[pa.DataType], bool], LogicalType], ...] = (
     (pa.types.is_null, LogicalType.NULL),
 )
 
-# Decoding repeats values: a repeated string can pass the 2 GiB that 32-bit offsets reach, and
-# pyarrow cannot take from a view. From these types of the same logical type it can.
+# Decoding repeats values: a repeated string can pass the 2 GiB that 32-bit offsets reach, pyarrow
+# cannot repeat a view, and pyarrow 18 cannot repeat a run of float16. These types of the same
+# logical type have no such limit. A frozen copy stores them, so the store format publishes them.
 _REPEATABLE = {
     pa.string(): pa.large_string(),
     pa.string_view(): pa.large_string(),
     pa.binary(): pa.large_binary(),
     pa.binary_view(): pa.large_binary(),
+    pa.float16(): pa.float64(),
 }
 
 # The names with parameters, which `pa.type_for_alias` cannot read.
@@ -99,15 +101,34 @@ def logical_type(name: str, arrow: pa.DataType) -> LogicalType:
     for matches, logical in _ARROW_TYPES:
         if matches(plain):
             return logical
-    # Only the kind: pandas turns the keys of dictionaries, which are cell content, into the field
-    # names of a struct, and no message may show those.
-    kind = str(plain).partition("<")[0]
     msg = (
-        f'Column "{name}" has the type {kind}, which cannot be fingerprinted: nested, interval '
-        "and extension types are not supported. Convert the column to a supported type or leave "
-        "it out."
+        f'Column "{name}" has the type {_kind(plain)}, which cannot be fingerprinted: nested, '
+        "interval and extension types are not supported. Convert the column to a supported type or "
+        "leave it out."
     )
     raise UnsupportedDataError(msg)
+
+
+def declared_type(name: str, arrow: pa.DataType) -> pa.DataType:
+    """Return the plain type of a type that a schema declares.
+
+    Args:
+        name: The column's name, for the error message.
+        arrow: The declared type.
+
+    Raises:
+        DeclaredSchemaError: If the type is unsupported.
+    """
+    plain = plain_type(arrow)
+    try:
+        logical_type(name, plain)
+    except UnsupportedDataError:
+        msg = (
+            f'Column "{name}" is declared as {_kind(plain)}, which cannot be fingerprinted. '
+            "Declare a supported type."
+        )
+        raise DeclaredSchemaError(msg) from None
+    return plain
 
 
 def prepare(table: pa.Table) -> pa.Table:
@@ -151,24 +172,17 @@ def convert(
     Args:
         name: The column's name, for the error message.
         column: A column of a table that `prepare` returned.
-        declared: The declared type; a dictionary or run-end encoded one means the type of its
-            values.
+        declared: The declared type, a supported one; a dictionary or run-end encoded one means the
+            type of its values.
         nan_is_null: Whether a NaN is a missing value.
 
     Raises:
-        DeclaredSchemaError: If the declared type is unsupported, if the specification has no
-            conversion to it, or if a value would change.
+        DeclaredSchemaError: If the specification has no conversion to the declared type, or if a
+            value would change.
     """
     declared = plain_type(declared)
     source = logical_type(name, column.type)
-    try:
-        target = logical_type(name, declared)
-    except UnsupportedDataError:
-        msg = (
-            f'Column "{name}" has the type {column.type} and is declared as {declared}, which '
-            "cannot be fingerprinted. Declare a supported type."
-        )
-        raise DeclaredSchemaError(msg) from None
+    target = logical_type(name, declared)
 
     present = column
     if nan_is_null and source is LogicalType.FLOAT:
@@ -250,17 +264,33 @@ def type_named(name: str) -> pa.DataType:
     return arrow
 
 
+def _kind(plain: pa.DataType) -> str:
+    """Return the name of an unsupported type without its parameters, for an error message.
+
+    pandas turns the keys of dictionaries, which are cell content, into the field names of a struct,
+    and no message may show those.
+    """
+    if isinstance(plain, pa.BaseExtensionType):
+        return f"extension<{plain.extension_name}>"
+    return str(plain).partition("<")[0]
+
+
 def _decode(array: pa.Array) -> pa.Array:
     if pa.types.is_dictionary(array.type):
         return _repeatable(array.dictionary).take(array.indices)
     if pa.types.is_run_end_encoded(array.type):
-        # The run ends and the values are those of the whole array, also when it is a slice. The
-        # runs repeat indices, because `from_arrays` validates what it is given: it would refuse a
-        # value that a plain column may hold, with an error that quotes it.
-        indices = pa.array(range(len(array.values)), pa.int64())
-        runs = pa.RunEndEncodedArray.from_arrays(array.run_ends, indices)
-        taken = pc.run_end_decode(runs.slice(array.offset, len(array)))
-        return _repeatable(array.values).take(taken)
+        # The run ends and the values are those of the whole array, also when it is a slice. Not
+        # `from_arrays`, which validates: it would refuse a value that a plain column may hold, with
+        # an error that quotes it.
+        values = _repeatable(array.values)
+        runs = pa.Array.from_buffers(
+            pa.run_end_encoded(array.type.run_end_type, values.type),
+            len(array),
+            [None],
+            offset=array.offset,
+            children=[array.run_ends, values],
+        )
+        return pc.run_end_decode(runs)
     return array
 
 

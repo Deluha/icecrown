@@ -10,7 +10,7 @@ class UnsupportedDataError(IcecrownError):
 
 
 class DeclaredSchemaError(IcecrownError):
-    """A column does not fit the type that the schema declares for it."""
+    """The schema declares an unsupported type, or one that its column does not fit."""
 
 
 class OptionError(IcecrownError):

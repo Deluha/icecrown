@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import decimal
+import re
 from typing import TYPE_CHECKING
 
 import numpy as np  # not a dependency of its own: pandas needs it
@@ -152,10 +153,12 @@ def _convert(name: str, values: pd.Series) -> pa.Array | pa.ChunkedArray:
         # one, for the option nan_is_null to decide on.
         return pa.array(values, from_pandas=objects)
     except _CONVERSION_ERRORS:
+        # Only the kind: a parameter, such as the fill value of a sparse type, can be cell content.
+        kind = re.split(r"[\[<]", str(values.dtype))[0]
         msg = (
-            f'Column "{name}" has the pandas type {values.dtype} and cannot be converted to Arrow: '
-            "a value or the type has no exact counterpart there. Convert the column to a supported "
-            "type or leave it out."
+            f'Column "{name}" has the pandas type {kind} and cannot be converted to Arrow: a value '
+            "or the type has no exact counterpart there. Convert the column to a supported type or "
+            "leave it out."
         )
         # The original message may quote a cell value, which no message of ours may show.
         raise UnsupportedDataError(msg) from None

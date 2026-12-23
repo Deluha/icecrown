@@ -8,6 +8,7 @@ from itertools import product
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
 import pytest
@@ -15,6 +16,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 import reference
+from icecrown import CaptureOptions
 from icecrown._errors import DeclaredSchemaError, UnsupportedDataError
 from icecrown._types import (
     LogicalType,
@@ -53,20 +55,24 @@ ARROW_TYPES = {
 }
 TYPE_PAIRS = [(logical, arrow) for logical, types in ARROW_TYPES.items() for arrow in types]
 
+# Each with the kind that a message names.
 UNSUPPORTED = [
-    pa.list_(pa.int64()),
-    pa.large_list(pa.int64()),
-    pa.list_(pa.int64(), 2),
-    pa.list_view(pa.int64()),
-    pa.struct([("ann@example.org", pa.int64())]),
-    pa.map_(pa.string(), pa.int64()),
-    pa.dense_union([pa.field("a", pa.int64())]),
-    pa.sparse_union([pa.field("a", pa.int64())]),
-    pa.month_day_nano_interval(),
-    pa.uuid(),
-    pa.opaque(pa.int64(), "kind", "vendor"),
-    pa.dictionary(pa.int8(), pa.list_(pa.struct([("ann@example.org", pa.int64())]))),
-    pa.run_end_encoded(pa.int32(), pa.opaque(pa.int64(), "kind", "vendor")),
+    (pa.list_(pa.int64()), "list"),
+    (pa.large_list(pa.int64()), "large_list"),
+    (pa.list_(pa.int64(), 2), "fixed_size_list"),
+    (pa.list_view(pa.int64()), "list_view"),
+    (pa.struct([("ann@example.org", pa.int64())]), "struct"),
+    (pa.map_(pa.string(), pa.int64()), "map"),
+    (pa.dense_union([pa.field("a", pa.int64())]), "dense_union"),
+    (pa.sparse_union([pa.field("a", pa.int64())]), "sparse_union"),
+    (pa.month_day_nano_interval(), "month_day_nano_interval"),
+    (pa.uuid(), "extension<arrow.uuid>"),
+    (pa.opaque(pa.int64(), "ann@example.org", "vendor"), "extension<arrow.opaque>"),
+    (pa.dictionary(pa.int8(), pa.list_(pa.struct([("ann@example.org", pa.int64())]))), "list"),
+    (
+        pa.run_end_encoded(pa.int32(), pa.opaque(pa.int64(), "kind", "vendor")),
+        "extension<arrow.opaque>",
+    ),
 ]
 
 # The conversions of the specification between two different logical types.
@@ -131,14 +137,19 @@ def test_every_arrow_type_has_its_logical_type(expected: LogicalType, arrow: pa.
     assert logical_type("x", pa.run_end_encoded(pa.int32(), dictionary)) is expected
 
 
-@pytest.mark.parametrize("arrow", UNSUPPORTED, ids=str)
-def test_an_unsupported_type_is_refused_by_kind(arrow: pa.DataType) -> None:
+@pytest.mark.parametrize(("arrow", "kind"), UNSUPPORTED, ids=str)
+def test_an_unsupported_type_is_refused_by_kind(arrow: pa.DataType, kind: str) -> None:
     with pytest.raises(UnsupportedDataError) as caught:
         logical_type("amount", arrow)
-    kind = str(plain_type(arrow)).partition("<")[0]
     assert f'"amount" has the type {kind}, which' in str(caught.value)
     # The field names of a struct can be cell values.
     assert "ann@example.org" not in str(caught.value)
+
+
+def test_a_pandas_extension_type_is_named_by_its_extension_name() -> None:
+    periods = pa.array(pd.period_range("2026-01-01", periods=2, freq="D"))
+    with pytest.raises(UnsupportedDataError, match=r"extension<pandas\.period>, which"):
+        logical_type("month", periods.type)
 
 
 # --- Type names --------------------------------------------------------------------------------
@@ -546,10 +557,13 @@ def test_every_other_pair_of_logical_types_is_refused(
     assert f"from {source.value} to {target.value}" in str(caught.value)
 
 
-@pytest.mark.parametrize("declared", UNSUPPORTED, ids=str)
-def test_an_unsupported_declared_type_is_refused(declared: pa.DataType) -> None:
-    with pytest.raises(DeclaredSchemaError, match='"amount"'):
-        convert("amount", make([None], pa.int64()), declared, nan_is_null=True)
+@pytest.mark.parametrize(("arrow", "kind"), UNSUPPORTED, ids=str)
+def test_an_unsupported_declared_type_is_refused_by_kind(arrow: pa.DataType, kind: str) -> None:
+    with pytest.raises(DeclaredSchemaError) as caught:
+        CaptureOptions(schema={"id": pa.int64(), "amount": arrow})
+    assert f'"amount" is declared as {kind}, which' in str(caught.value)
+    assert "Declare a supported type" in str(caught.value)
+    assert "ann@example.org" not in str(caught.value)
 
 
 @pytest.mark.parametrize(

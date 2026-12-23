@@ -16,7 +16,15 @@ import pyarrow as pa
 
 from icecrown._errors import BaselineFormatError, DeclaredSchemaError, OptionError
 from icecrown._fingerprint import fingerprint
-from icecrown._types import LogicalType, convert, plain_type, prepare, storage_name, type_named
+from icecrown._types import (
+    LogicalType,
+    convert,
+    declared_type,
+    plain_type,
+    prepare,
+    storage_name,
+    type_named,
+)
 from icecrown._versions import FINGERPRINT_SPEC_VERSION, STORE_FORMAT_VERSION
 
 _MOST_PLACES = 15
@@ -52,6 +60,7 @@ class CaptureOptions:
         OptionError: If the schema or the rounding is not a mapping, a number of decimal places is
             not an integer from 0 to 15, a declared type is not a `pyarrow.DataType`, or any other
             option is not a bool (or None, for `index`).
+        DeclaredSchemaError: If a declared type is unsupported.
     """
 
     schema: Mapping[str, pa.DataType] | None = None
@@ -95,7 +104,7 @@ class CaptureOptions:
                         "is not an Arrow type. Give a pyarrow.DataType, such as pyarrow.int64()."
                     )
                     raise OptionError(msg)
-            plain = {name: plain_type(arrow) for name, arrow in self.schema.items()}
+            plain = {name: declared_type(name, arrow) for name, arrow in self.schema.items()}
             object.__setattr__(self, "schema", plain or None)
 
 
@@ -319,7 +328,7 @@ def require_bool(option: str, given: object, *, allowed: str = "True or False") 
 def _require_mapping(option: str, given: object, allowed: str) -> None:
     if not isinstance(given, Mapping):
         msg = (
-            f"The {option} is a {type(given).__name__}, which does not say what column it is for. "
+            f"The {option} is a {type(given).__name__}, which is not a mapping of column names. "
             f"Give {allowed}."
         )
         raise OptionError(msg)

@@ -128,7 +128,8 @@ def freeze(  # noqa: PLR0913  # the capture options, by keyword
         BaselineExistsError: If the snapshot already has a baseline.
         OptionError: If an option is invalid or does not fit the table.
         UnsupportedDataError: If the table holds something that cannot be fingerprinted.
-        DeclaredSchemaError: If a column does not fit the type declared for it.
+        DeclaredSchemaError: If a declared type is unsupported, or a column does not fit the type
+            declared for it.
         FrozenCopyError: If a frozen copy is asked for and cannot hold a column.
     """
     folder = Path(directory)
@@ -207,6 +208,7 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
         BaselineFormatError: If the baseline file cannot be read.
         OptionError: If an option is invalid or differs from the recorded one, or if nothing says
             whether the index of a DataFrame is data.
+        DeclaredSchemaError: If a declared type is unsupported.
         UnsupportedDataError: If the table holds something that cannot be fingerprinted.
     """
     baseline = read_baseline(Path(directory), name)

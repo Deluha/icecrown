@@ -103,8 +103,9 @@ reported as a note.
 
 Data that cannot be fingerprinted, an invalid option and a missing baseline raise an error that derives
 from `icecrown.IcecrownError`. Two kinds of error do not: a file-system error, such as a missing
-permission or a full disk, stays the `OSError` that Python raised, and an argument of the wrong Python
-type, such as a number for `directory`, may raise a `TypeError`.
+permission or a full disk, stays the `OSError` that Python raised, and an argument that Python itself
+cannot use, such as a number or a path with a null character for `directory`, may raise a `TypeError` or
+a `ValueError`.
 
 ### DataFrames
 

@@ -9,7 +9,6 @@ from itertools import pairwise
 from typing import TYPE_CHECKING, Any, NoReturn
 
 import pyarrow as pa
-import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import pytest
 from hypothesis import given
@@ -132,6 +131,7 @@ def test_a_decimal_with_a_negative_scale_is_stored_as_a_whole_number(
         ([5, None, 5], pa.int64(), pa.int64()),
         (["a", None, "a"], pa.string(), pa.large_string()),
         ([b"a", None, b"a"], pa.binary(), pa.large_binary()),
+        ([1.5, None, 1.5], pa.float16(), pa.float64()),
         ([1.5, None, 1.5], pa.float32(), pa.float32()),
         ([DAY, None, DAY], pa.date64(), pa.date32()),
         ([5, None, 5], pa.timestamp("s", "UTC"), pa.timestamp("ms", "UTC")),
@@ -144,7 +144,12 @@ def test_an_encoded_column_is_stored_as_its_values(
     store: Path, values: list[object], arrow: pa.DataType, expected: pa.DataType, encoding: str
 ) -> None:
     plain = make(values, arrow).chunk(0)
-    encoded = plain.dictionary_encode() if encoding == "dictionary" else pc.run_end_encode(plain)
+    # Not `dictionary_encode` and `run_end_encode`, which pyarrow 18 lacks for float16.
+    if encoding == "dictionary":
+        indices = pa.array([0, None, 0], pa.int8())
+        encoded = pa.DictionaryArray.from_arrays(indices, plain.slice(0, 1))
+    else:
+        encoded = pa.RunEndEncodedArray.from_arrays(pa.array([1, 2, 3], pa.int32()), plain)
     assert encoded.type != arrow
     round_trip(store, pa.table({"a": encoded}))
     assert stored(store).schema.types == [expected, pa.binary(32)]

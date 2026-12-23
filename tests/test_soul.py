@@ -134,14 +134,18 @@ def test_a_rounding_that_is_not_a_number_of_places_is_refused(places: Any, shown
 def test_a_rounding_that_is_not_a_mapping_is_refused(given: Any) -> None:
     with pytest.raises(OptionError) as caught:
         CaptureOptions(rounding=given)
-    assert f"The rounding is a {type(given).__name__}, which" in str(caught.value)
+    kind = type(given).__name__
+    assert f"The rounding is a {kind}, which is not a mapping" in str(caught.value)
 
 
-@pytest.mark.parametrize("given", [2, pa.int64(), [("amount", pa.int64())]], ids=repr)
+@pytest.mark.parametrize(
+    "given", [2, pa.int64(), [("amount", pa.int64())], pa.schema({"amount": pa.int64()})], ids=repr
+)
 def test_a_schema_that_is_not_a_mapping_is_refused(given: Any) -> None:
     with pytest.raises(OptionError) as caught:
         CaptureOptions(schema=given)
-    assert f"The schema is a {type(given).__name__}, which" in str(caught.value)
+    kind = type(given).__name__
+    assert f"The schema is a {kind}, which is not a mapping" in str(caught.value)
     assert "Give the type of each column to convert" in str(caught.value)
 
 

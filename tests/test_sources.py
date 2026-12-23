@@ -441,6 +441,11 @@ def test_a_type_that_arrow_lacks_is_refused() -> None:
     assert "complex128" in refusal(pd.DataFrame({"x": [1j]}))
 
 
+def test_the_fill_value_of_a_sparse_column_is_not_shown() -> None:
+    sparse = pd.arrays.SparseArray(["a", HIDDEN], fill_value=HIDDEN, dtype=object)
+    assert "the pandas type Sparse and" in refusal(pd.DataFrame({"x": sparse}))
+
+
 # --- Column names -------------------------------------------------------------------------------
 
 

@@ -229,6 +229,23 @@ def test_a_dictionary_in_a_cell_is_refused_and_its_keys_are_not_shown(store: Pat
     assert "ann@example.org" not in str(caught.value)
 
 
+@pytest.mark.parametrize("nested", [False, True])
+def test_a_declared_struct_is_refused_and_its_field_names_are_not_shown(
+    store: Path, nested: bool
+) -> None:
+    struct = pa.struct({"ann@example.org": pa.int64()})
+    schema = pa.schema({"payload": pa.list_(struct) if nested else struct})
+    table = pa.table({"payload": [5]})
+    with pytest.raises(DeclaredSchemaError, match='"payload"') as frozen:
+        freeze(table, "payloads", schema=schema, directory=store)
+    assert not store.exists()
+    freeze(table, "payloads", directory=store)
+    with pytest.raises(DeclaredSchemaError, match='"payload"') as verified:
+        verify(table, "payloads", schema=schema, directory=store)
+    for caught in (frozen, verified):
+        assert "ann@example.org" not in str(caught.value)
+
+
 MAIL = pd.DataFrame({"mail": ["ann@example.org"]})
 
 
