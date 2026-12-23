@@ -18,7 +18,7 @@ from icecrown._errors import DeclaredSchemaError, UnsupportedDataError
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-_DAY_IN_MILLISECONDS = 86_400_000
+DAY_IN_MILLISECONDS = 86_400_000
 _DECIMAL_STEP = 9
 
 
@@ -164,7 +164,7 @@ def convert(
 
     present = column
     if nan_is_null and source is LogicalType.FLOAT:
-        present = _nan_to_null(column)
+        present = nan_to_null(column)
     if present.null_count == len(present):
         return pa.chunked_array([pa.nulls(len(present), declared)])
 
@@ -186,6 +186,12 @@ def convert(
         )
         # pyarrow's message quotes the cell value, which no message of ours may show.
         raise DeclaredSchemaError(msg) from None
+
+
+def nan_to_null(column: pa.Array | pa.ChunkedArray) -> pa.Array | pa.ChunkedArray:
+    """Return a float column as float64 with every NaN a null."""
+    values = column.cast(pa.float64())  # pyarrow 18 cannot look for a NaN in a float16
+    return pc.if_else(pc.is_nan(values), pa.scalar(None, pa.float64()), values)
 
 
 def _plain_type(arrow: pa.DataType) -> pa.DataType:
@@ -211,13 +217,8 @@ def _repeatable(values: pa.Array) -> pa.Array:
 
 def _whole_days(dates: pa.ChunkedArray) -> bool:
     milliseconds = dates.cast(pa.int64())
-    days = pc.divide(milliseconds, _DAY_IN_MILLISECONDS)
-    return bool(pc.multiply(days, _DAY_IN_MILLISECONDS).equals(milliseconds))
-
-
-def _nan_to_null(column: pa.ChunkedArray) -> pa.ChunkedArray:
-    values = column.cast(pa.float64())  # pyarrow 18 cannot look for a NaN in a float16
-    return pc.if_else(pc.is_nan(values), pa.scalar(None, pa.float64()), values)
+    days = pc.divide(milliseconds, DAY_IN_MILLISECONDS)
+    return bool(pc.multiply(days, DAY_IN_MILLISECONDS).equals(milliseconds))
 
 
 def _require(*, exact: bool) -> None:
