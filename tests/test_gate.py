@@ -19,6 +19,7 @@ from icecrown import (
     FrozenCopyError,
     IcecrownError,
     OptionError,
+    SnapshotNameError,
     Soul,
     UnsupportedDataError,
     VerifyResult,
@@ -159,14 +160,14 @@ def test_an_existing_baseline_is_refused_before_the_table_is_read(store: Path) -
         ({"schema": pa.schema({"nope": pa.int64()})}, OptionError, ["schema", "'nope'"]),
         ({"rounding": {"nope": 2}}, OptionError, ["rounding", "'nope'"]),
         ({"rounding": {"\ud800": 1}}, OptionError, ["rounding", r"'\ud800'"]),
-        ({"rounding": 2}, OptionError, ["rounding", "2"]),
+        ({"rounding": 2}, OptionError, ["rounding", "a int"]),
         ({"rounding": {"amount": 16}}, OptionError, ["amount", "16"]),
         ({"rounding": {"id": 2}}, OptionError, ["rounding", '"id"', "integer", "float"]),
         ({"row_order": 1}, OptionError, ["row_order"]),
         (
             {"column_fingerprints": "no"},
             OptionError,
-            ["The option column_fingerprints is 'no', which is not a bool. Give True or False."],
+            ["The option column_fingerprints is a str, which is not a bool. Give True or False."],
         ),
         ({"schema": pa.schema({"city": pa.int64()})}, DeclaredSchemaError, ['"city"']),
     ],
@@ -191,7 +192,8 @@ def test_a_refused_option_writes_nothing(
 def test_a_frozen_copy_that_is_not_a_bool_is_refused(store: Path, given: Any) -> None:
     with pytest.raises(OptionError) as caught:
         freeze(ORDERS, "orders", frozen_copy=given, directory=store)
-    said = f"The option frozen_copy is {given!r}, which is not a bool. Give True or False."
+    kind = type(given).__name__
+    said = f"The option frozen_copy is a {kind}, which is not a bool. Give True or False."
     assert str(caught.value) == said
     assert not store.exists()
 
@@ -217,6 +219,43 @@ def test_a_table_that_cannot_be_captured_or_copied_writes_nothing(store: Path) -
         freeze(unsupported, "orders", directory=store)
     with pytest.raises(FrozenCopyError):
         freeze(one([b""], pa.binary(0)), "orders", frozen_copy=True, directory=store)
+    assert not store.exists()
+
+
+def test_a_dictionary_in_a_cell_is_refused_and_its_keys_are_not_shown(store: Path) -> None:
+    frame = pd.DataFrame({"payload": [{"ann@example.org": 5}]})
+    with pytest.raises(UnsupportedDataError, match="struct") as caught:
+        freeze(frame, "payloads", directory=store)
+    assert "ann@example.org" not in str(caught.value)
+
+
+MAIL = pd.DataFrame({"mail": ["ann@example.org"]})
+
+
+@pytest.mark.parametrize(
+    ("arguments", "error"),
+    [
+        ({"name": MAIL}, SnapshotNameError),
+        ({"table": "orders", "name": MAIL}, SnapshotNameError),
+        ({"schema": MAIL}, OptionError),
+        ({"rounding": MAIL}, OptionError),
+        ({"rounding": {"amount": MAIL}}, OptionError),
+        ({"row_order": MAIL}, OptionError),
+        ({"column_order": MAIL}, OptionError),
+        ({"nan_is_null": MAIL}, OptionError),
+        ({"index": MAIL}, OptionError),
+        ({"column_fingerprints": MAIL}, OptionError),
+        ({"frozen_copy": MAIL}, OptionError),
+    ],
+    ids=lambda given: "-".join(given) if isinstance(given, dict) else "",
+)
+def test_a_table_given_as_another_argument_is_not_shown(
+    store: Path, arguments: dict[str, Any], error: type[IcecrownError]
+) -> None:
+    call: Any = {"table": ORDERS, "name": "orders", "directory": store, **arguments}
+    with pytest.raises(error, match="is a DataFrame, which") as caught:
+        freeze(**call)
+    assert "ann@example.org" not in str(caught.value)
     assert not store.exists()
 
 

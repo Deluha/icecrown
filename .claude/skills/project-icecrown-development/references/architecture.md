@@ -13,7 +13,7 @@ points. Planned modules carry the phase that adds them.
 | `icecrown/__init__.py` | — | The public API: re-exports and `__all__` | 0 |
 | `_versions.py` | Frozen Throne | The format-version registry: store-format and fingerprint-spec versions | 1 |
 | `_errors.py` | — | The exception hierarchy, rooted at `IcecrownError` | 1 |
-| `_messages.py` | — | Console message helpers and the banner | 1 |
+| `_messages.py` | — | Console message helpers and the banner | 2 |
 | `_types.py` | Frostmourne | The logical-type registry on Arrow | 1 |
 | `_canon.py` | Frostmourne | Canonical byte form of each cell | 1 |
 | `_fingerprint.py` | Frostmourne | Row hashes, content and schema fingerprints | 1 |

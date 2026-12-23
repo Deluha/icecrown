@@ -1,7 +1,7 @@
 """Project Icecrown: snapshot testing for tabular data.
 
-Freeze a dataset's fingerprint, verify it on every run or pull request, and see which rows,
-columns and values moved when it changed.
+Freeze a dataset's fingerprint, verify it on every run or pull request, and see which columns
+changed. Naming the rows and values that moved is planned.
 """
 
 from importlib.metadata import version as _version

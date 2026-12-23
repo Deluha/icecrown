@@ -58,14 +58,14 @@ UNSUPPORTED = [
     pa.large_list(pa.int64()),
     pa.list_(pa.int64(), 2),
     pa.list_view(pa.int64()),
-    pa.struct([("a", pa.int64())]),
+    pa.struct([("ann@example.org", pa.int64())]),
     pa.map_(pa.string(), pa.int64()),
     pa.dense_union([pa.field("a", pa.int64())]),
     pa.sparse_union([pa.field("a", pa.int64())]),
     pa.month_day_nano_interval(),
     pa.uuid(),
     pa.opaque(pa.int64(), "kind", "vendor"),
-    pa.dictionary(pa.int8(), pa.list_(pa.int64())),
+    pa.dictionary(pa.int8(), pa.list_(pa.struct([("ann@example.org", pa.int64())]))),
     pa.run_end_encoded(pa.int32(), pa.opaque(pa.int64(), "kind", "vendor")),
 ]
 
@@ -101,6 +101,13 @@ def sample(logical: LogicalType, arrow: pa.DataType) -> pa.ChunkedArray:
     return make([special.get(logical, 0), None], arrow)
 
 
+def unchecked_runs(run_ends: list[int], values: pa.Array) -> pa.Array:
+    """Build a run-end encoded array as a reader does, without the check of its values."""
+    arrow = pa.run_end_encoded(pa.int32(), values.type)
+    children = [pa.array(run_ends, pa.int32()), values]
+    return pa.Array.from_buffers(arrow, run_ends[-1], [None], children=children)
+
+
 # --- The registry ------------------------------------------------------------------------------
 
 
@@ -125,11 +132,13 @@ def test_every_arrow_type_has_its_logical_type(expected: LogicalType, arrow: pa.
 
 
 @pytest.mark.parametrize("arrow", UNSUPPORTED, ids=str)
-def test_an_unsupported_type_is_refused_by_name(arrow: pa.DataType) -> None:
+def test_an_unsupported_type_is_refused_by_kind(arrow: pa.DataType) -> None:
     with pytest.raises(UnsupportedDataError) as caught:
         logical_type("amount", arrow)
-    assert '"amount"' in str(caught.value)
-    assert str(arrow) in str(caught.value)
+    kind = str(plain_type(arrow)).partition("<")[0]
+    assert f'"amount" has the type {kind}, which' in str(caught.value)
+    # The field names of a struct can be cell values.
+    assert "ann@example.org" not in str(caught.value)
 
 
 # --- Type names --------------------------------------------------------------------------------
@@ -316,12 +325,14 @@ def test_prepare_accepts_a_date64_of_whole_days(day: int) -> None:
 
 
 @pytest.mark.parametrize("milliseconds", [1, -1, DAY * 1000 + 1, 2**63 - 1, -(2**63)])
-@pytest.mark.parametrize("encoded", [False, True])
-def test_prepare_refuses_a_date64_within_a_day(milliseconds: int, encoded: bool) -> None:
+@pytest.mark.parametrize("encoding", [None, "dictionary", "runs"])
+def test_prepare_refuses_a_date64_within_a_day(milliseconds: int, encoding: str | None) -> None:
     column = make([0, milliseconds], pa.date64())
-    if encoded:
+    if encoding == "dictionary":
         indices = pa.array([1, 0], pa.int8())
         column = pa.DictionaryArray.from_arrays(indices, column.chunk(0))
+    elif encoding == "runs":
+        column = unchecked_runs([1, 2], column.chunk(0))
     with pytest.raises(UnsupportedDataError, match='"when"') as caught:
         prepare(pa.table({"when": column}))
     assert not re.search(r"\d{3}", str(caught.value))

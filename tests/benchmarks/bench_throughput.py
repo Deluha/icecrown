@@ -9,6 +9,7 @@ import os
 import platform
 import sys
 import time
+from contextlib import suppress
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -50,7 +51,8 @@ def hold_to_one_core() -> str:
         core = {min(os.sched_getaffinity(0))}
         # Each thread has its own setting, and the imports have started some already.
         for thread in Path("/proc/self/task").iterdir():
-            os.sched_setaffinity(int(thread.name), core)
+            with suppress(ProcessLookupError):  # it may have ended since it was listed
+                os.sched_setaffinity(int(thread.name), core)
         held = "pyarrow and the process held to one core"
     else:
         held = "pyarrow held to one thread, the process not held to one core on this platform"

@@ -71,13 +71,12 @@ _ARROW_TYPES: tuple[tuple[Callable[[pa.DataType], bool], LogicalType], ...] = (
 )
 
 # Decoding repeats values: a repeated string can pass the 2 GiB that 32-bit offsets reach, and
-# pyarrow 18 cannot repeat a view or a run of float16. These types of the same logical type can.
+# pyarrow cannot take from a view. From these types of the same logical type it can.
 _REPEATABLE = {
     pa.string(): pa.large_string(),
     pa.string_view(): pa.large_string(),
     pa.binary(): pa.large_binary(),
     pa.binary_view(): pa.large_binary(),
-    pa.float16(): pa.float64(),
 }
 
 # The names with parameters, which `pa.type_for_alias` cannot read.
@@ -100,8 +99,11 @@ def logical_type(name: str, arrow: pa.DataType) -> LogicalType:
     for matches, logical in _ARROW_TYPES:
         if matches(plain):
             return logical
+    # Only the kind: pandas turns the keys of dictionaries, which are cell content, into the field
+    # names of a struct, and no message may show those.
+    kind = str(plain).partition("<")[0]
     msg = (
-        f'Column "{name}" has the type {arrow}, which cannot be fingerprinted: nested, interval '
+        f'Column "{name}" has the type {kind}, which cannot be fingerprinted: nested, interval '
         "and extension types are not supported. Convert the column to a supported type or leave "
         "it out."
     )
@@ -252,9 +254,13 @@ def _decode(array: pa.Array) -> pa.Array:
     if pa.types.is_dictionary(array.type):
         return _repeatable(array.dictionary).take(array.indices)
     if pa.types.is_run_end_encoded(array.type):
-        # The run ends and the values are those of the whole array, also when it is a slice.
-        runs = pa.RunEndEncodedArray.from_arrays(array.run_ends, _repeatable(array.values))
-        return pc.run_end_decode(runs.slice(array.offset, len(array)))
+        # The run ends and the values are those of the whole array, also when it is a slice. The
+        # runs repeat indices, because `from_arrays` validates what it is given: it would refuse a
+        # value that a plain column may hold, with an error that quotes it.
+        indices = pa.array(range(len(array.values)), pa.int64())
+        runs = pa.RunEndEncodedArray.from_arrays(array.run_ends, indices)
+        taken = pc.run_end_decode(runs.slice(array.offset, len(array)))
+        return _repeatable(array.values).take(taken)
     return array
 
 

@@ -136,7 +136,8 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 minversion = "9.0"
 testpaths = ["tests"]
-pythonpath = ["tools"]
+# The test modules import from each other, and the importlib mode below leaves the path alone.
+pythonpath = ["tools", "tests"]
 addopts = [
     "-ra",
     "--strict-config",

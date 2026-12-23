@@ -162,8 +162,15 @@ def atomic_write(path: Path) -> Iterator[BinaryIO]:
         raise
 
 
-def _check_name(name: str) -> None:
-    if not _is_well_formed(name):
+def _check_name(name: object) -> None:
+    if not isinstance(name, str):
+        # By its type: the usual cause is a table given as the name, which would print its cells.
+        msg = (
+            f"The snapshot name is a {type(name).__name__}, which is not a string. Give the table "
+            "first and the name second."
+        )
+        raise SnapshotNameError(msg)
+    if not _NAME.fullmatch(name):
         msg = (
             f"The snapshot name {name!r} is not valid. Give 1 to 100 characters from a-z, 0-9, "
             '"_", "-" and ".", of which the first is a letter or a digit and the last is not a dot.'
@@ -176,10 +183,6 @@ def _check_name(name: str) -> None:
             "with or without an extension. Choose another name."
         )
         raise SnapshotNameError(msg)
-
-
-def _is_well_formed(name: object) -> bool:
-    return isinstance(name, str) and _NAME.fullmatch(name) is not None
 
 
 def _create_folders(folder: Path) -> None:

@@ -37,9 +37,18 @@ orders: drift. 1200 rows, as in the baseline.
   note: paid_at time zone was Europe/Paris, now UTC
 ```
 
-The baseline is the file `.icecrown/snapshots/orders.json`, which belongs in version control; the
+The baseline is the file `.icecrown/snapshots/orders.json`; the
 [store format](reference/store-format.md) describes it. `freeze` never replaces a baseline: delete
-the file to freeze the snapshot again. When it refuses anything, it writes nothing.
+the file to freeze the snapshot again. The check is made before the write, so two `freeze` calls for
+one new name at the same time can both succeed, and the last one stays. When `freeze` refuses
+anything, it writes nothing.
+
+### What to commit
+
+Commit the baselines, `.icecrown/snapshots/*.json`, and `.icecrown/.gitignore`, whose one line
+`/frozen/` keeps frozen copies out of version control. Icecrown writes `.gitignore` only when it
+creates the store folder. If the folder already existed, or a clone came without the file, add it with
+that line yourself.
 
 ### Options
 
@@ -52,7 +61,7 @@ the file to freeze the snapshot again. When it refuses anything, it writes nothi
 | `nan_is_null` | `True` | Whether a NaN is a missing value |
 | `index` | `None` | Whether the [index of a DataFrame](#dataframes) is data |
 | `column_fingerprints` | `True` | Whether to record a fingerprint of each column, which names the columns that changed |
-| `frozen_copy` | `False` | Whether to keep the values too, in `.icecrown/frozen/`, which stays out of version control [unless you commit it](#what-the-store-reveals) |
+| `frozen_copy` | `False` | Whether to keep the values too, in `.icecrown/frozen/`, which [`.gitignore`](#what-to-commit) keeps out of version control; it [holds your data](#what-the-store-reveals) |
 | `directory` | `".icecrown"` | The store folder |
 
 `verify` uses the options that the baseline recorded, so it needs only the table, the name and the
@@ -70,7 +79,8 @@ values says the most: someone who can guess the values can check the guess again
 `column_fingerprints=False` leaves the column fingerprints out; the content fingerprint, which stays, has
 [the same limit](compatibility.md#what-the-fingerprint-does-not-promise).
 
-A frozen copy holds the values themselves. Committing a small one is a supported choice, and it puts those
+A frozen copy holds the values themselves, and only the [`.gitignore`](#what-to-commit) of the store
+folder keeps it out of version control. Committing a small one is a supported choice, and it puts those
 values in version control; the [store format](reference/store-format.md#frozen-copy) says how.
 
 ### The result
@@ -91,8 +101,10 @@ report above, and these attributes hold its parts:
 A table can drift without a changed column: the same values, paired differently across rows, are
 reported as a note.
 
-Data that cannot be fingerprinted, an invalid option and a missing baseline raise an error. Every
-error derives from `icecrown.IcecrownError`.
+Data that cannot be fingerprinted, an invalid option and a missing baseline raise an error that derives
+from `icecrown.IcecrownError`. Two kinds of error do not: a file-system error, such as a missing
+permission or a full disk, stays the `OSError` that Python raised, and an argument of the wrong Python
+type, such as a number for `directory`, may raise a `TypeError`.
 
 ### DataFrames
 

@@ -1,7 +1,7 @@
 # Project Icecrown
 
 **Snapshot testing for tabular data.** Freeze the output of a data pipeline, verify it on every run
-or pull request, and see exactly which rows, columns and values moved when it changed.
+or pull request, and see which columns changed. Naming the rows and values that moved is planned.
 
 ```{note}
 Project Icecrown is in development, and nothing is released yet. `freeze` and `verify` are usable from

@@ -43,7 +43,8 @@ baseline below, on the same machine if you can. The target is the one confirmed 
 [ROADMAP.md](../ROADMAP.md).
 
 Recorded on 2026-12-23 on a shared cloud machine (Linux x86_64, 4 processors, one of them used). Such a
-machine is noisy: other rounds on that day took up to 9.75 s with column fingerprints and 2.51 s without.
+machine is noisy: other rounds on that day took up to 11.05 s with column fingerprints and 2.56 s without,
+so the slowest was over the target of 10 s.
 Seconds, best and worst of three runs:
 
 | Column fingerprints | Target | Python 3.13.18, pyarrow 26.0.1 | Python 3.11.18, pyarrow 18.0.0 |

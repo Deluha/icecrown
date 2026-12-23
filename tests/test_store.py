@@ -70,16 +70,25 @@ def test_a_valid_name_is_a_file_in_snapshots_and_in_frozen(store: Path, name: st
     [
         *("", "a" * 101, ".a", "-a", "_a", "a.", ".", "..", "Orders", "ordeRs", "\u00e9t\u00e9"),
         *("a/b", "a\\b", "../a", "/a", "c:a", "a b", " a", "a\n", "\na", "a\x00", "\u0661", "CON"),
-        *(None, 5, b"orders", Path("orders"), ["orders"]),
     ],
     ids=repr,
 )
-def test_a_malformed_name_is_refused(store: Path, name: Any) -> None:
+def test_a_malformed_name_is_refused(store: Path, name: str) -> None:
     with pytest.raises(SnapshotNameError) as caught:
         baseline_path(store, name)
     message = str(caught.value)
     assert f"name {name!r} is not valid" in message
     assert "1 to 100 characters from a-z, 0-9" in message
+
+
+@pytest.mark.parametrize("name", [None, 5, b"orders", Path("orders"), ["orders"]], ids=repr)
+def test_a_name_that_is_not_a_string_is_refused_by_its_type(store: Path, name: Any) -> None:
+    with pytest.raises(SnapshotNameError) as caught:
+        baseline_path(store, name)
+    assert str(caught.value) == (
+        f"The snapshot name is a {type(name).__name__}, which is not a string. Give the table "
+        "first and the name second."
+    )
 
 
 @pytest.mark.parametrize(

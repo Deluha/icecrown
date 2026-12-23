@@ -58,6 +58,8 @@ from each other; both versions are written into every baseline file.
   reaches its end of life is dropped in a minor release and announced in the changelog.
 - **Dependencies**: each has a stated lower bound, tested in CI together with the latest release.
   Raising a lower bound is announced in the changelog.
+- **Machines**: little-endian only, which nearly every current machine is. On a big-endian one the
+  fingerprints would be wrong without an error.
 - **Fixes**: only the latest release receives fixes, security fixes included.
 
 ## What the fingerprint does not promise

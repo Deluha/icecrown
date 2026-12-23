@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import struct
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -24,7 +25,7 @@ from icecrown._errors import (
 from icecrown._soul import CaptureOptions, Column, Soul, capture
 from icecrown._types import LogicalType, storage_name
 from icecrown._versions import FINGERPRINT_SPEC_VERSION, STORE_FORMAT_VERSION
-from test_types import TYPE_PAIRS, sample
+from test_types import TYPE_PAIRS, sample, unchecked_runs
 
 PAGE = reference.SPEC.with_name("store-format.md").read_text(encoding="utf-8")
 NAN = float("nan")
@@ -116,19 +117,32 @@ def test_no_cell_value_is_written() -> None:
 # --- Options ------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("places", [-1, 16, True, 2.0, "2", None], ids=repr)
-def test_a_rounding_that_is_not_a_number_of_places_is_refused(places: Any) -> None:
+@pytest.mark.parametrize(
+    ("places", "shown"),
+    [
+        *((-1, "-1"), (16, "16"), (True, "a bool"), (2.0, "a float"), ("2", "a str")),
+        (None, "a NoneType"),
+    ],
+)
+def test_a_rounding_that_is_not_a_number_of_places_is_refused(places: Any, shown: str) -> None:
     with pytest.raises(OptionError) as caught:
         CaptureOptions(rounding={"id": 0, "amount": places})
-    assert '"amount"' in str(caught.value)
-    assert repr(places) in str(caught.value)
+    assert f'The rounding of column "amount" is {shown}, which' in str(caught.value)
 
 
 @pytest.mark.parametrize("given", [2, None, [("amount", 2)]])
 def test_a_rounding_that_is_not_a_mapping_is_refused(given: Any) -> None:
     with pytest.raises(OptionError) as caught:
         CaptureOptions(rounding=given)
-    assert f"The rounding is {given!r}" in str(caught.value)
+    assert f"The rounding is a {type(given).__name__}, which" in str(caught.value)
+
+
+@pytest.mark.parametrize("given", [2, pa.int64(), [("amount", pa.int64())]], ids=repr)
+def test_a_schema_that_is_not_a_mapping_is_refused(given: Any) -> None:
+    with pytest.raises(OptionError) as caught:
+        CaptureOptions(schema=given)
+    assert f"The schema is a {type(given).__name__}, which" in str(caught.value)
+    assert "Give the type of each column to convert" in str(caught.value)
 
 
 @pytest.mark.parametrize(
@@ -143,7 +157,7 @@ def test_a_rounding_that_is_not_a_mapping_is_refused(given: Any) -> None:
 def test_an_option_that_is_not_a_bool_is_refused(option: str, given: Any, allowed: str) -> None:
     with pytest.raises(OptionError) as caught:
         CaptureOptions(**{option: given})
-    assert f"option {option} is {given!r}," in str(caught.value)
+    assert f"option {option} is a {type(given).__name__}," in str(caught.value)
     assert f"Give {allowed}." in str(caught.value)
 
 
@@ -210,6 +224,23 @@ def test_every_type_is_captured_and_read_back(logical: LogicalType, arrow: pa.Da
     soul = take(table, CaptureOptions(schema={"a": arrow}))
     assert (soul.columns[0].type, soul.columns[0].storage) == (logical.value, storage_name(arrow))
     assert Soul.from_json(soul.to_json()) == soul
+
+
+@pytest.mark.parametrize(
+    ("arrow", "buffers"),
+    [
+        (pa.time32("s"), [struct.pack("<2i", 86_400, 0)]),
+        (pa.string(), [struct.pack("<3i", 0, 1, 2), b"\xffa"]),
+    ],
+    ids=["time-of-a-whole-day", "invalid-utf-8"],
+)
+def test_runs_of_values_that_arrow_calls_invalid_are_hashed_as_plain_ones(
+    arrow: pa.DataType, buffers: list[bytes]
+) -> None:
+    values = pa.Array.from_buffers(arrow, 2, [None, *map(pa.py_buffer, buffers)])
+    encoded = pa.table({"x": unchecked_runs([2, 3], values)})
+    plain = pa.table({"x": pa.concat_arrays([values[:1], values])})
+    assert take(encoded).content_fingerprint == take(plain).content_fingerprint
 
 
 def test_the_options_reach_the_fingerprint() -> None:
@@ -479,8 +510,9 @@ def test_a_file_that_is_not_an_object_is_refused(text: str) -> None:
             '  "row_count": 3,\n',
             '<<<<<<< HEAD\n  "row_count": 3,\n=======\n  "row_count": 4,\n>>>>>>> main\n',
         ),
+        "[" * 200_000,
     ],
-    ids=["empty", "cut-off", "merge-conflict"],
+    ids=["empty", "cut-off", "merge-conflict", "nested-too-deeply"],
 )
 def test_a_file_that_is_not_json_is_refused(text: str) -> None:
     with pytest.raises(BaselineFormatError, match="not valid JSON") as caught:

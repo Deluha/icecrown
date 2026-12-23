@@ -49,9 +49,9 @@ class CaptureOptions:
         index: For pandas, whether the index is data; None when the caller did not say.
 
     Raises:
-        OptionError: If the rounding is not a mapping, a number of decimal places is not an integer
-            from 0 to 15, a declared type is not a `pyarrow.DataType`, or any other option is not a
-            bool (or None, for `index`).
+        OptionError: If the schema or the rounding is not a mapping, a number of decimal places is
+            not an integer from 0 to 15, a declared type is not a `pyarrow.DataType`, or any other
+            option is not a bool (or None, for `index`).
     """
 
     schema: Mapping[str, pa.DataType] | None = None
@@ -67,22 +67,27 @@ class CaptureOptions:
             require_bool(option, getattr(self, option))
         if self.index is not None:
             require_bool("index", self.index, allowed="True, False or None")
-        rounding: object = self.rounding
-        if not isinstance(rounding, Mapping):
-            msg = (
-                f"The rounding is {self.rounding!r}, which does not say what column it is for. "
-                'Give the decimal places of each column to round, such as {"amount": 2}.'
-            )
-            raise OptionError(msg)
+        _require_mapping(
+            "rounding",
+            self.rounding,
+            'the decimal places of each column to round, such as {"amount": 2}',
+        )
         for name, places in self.rounding.items():
             if not _is_places(places):
+                # Any other argument is named by its type: a DataFrame would print its cells.
+                given = places if type(places) is int else f"a {type(places).__name__}"
                 msg = (
-                    f'The rounding of column "{name}" is {places!r}, which is not a number of '
+                    f'The rounding of column "{name}" is {given}, which is not a number of '
                     f"decimal places. Give an integer from 0 to {_MOST_PLACES}."
                 )
                 raise OptionError(msg)
         object.__setattr__(self, "rounding", dict(self.rounding))
         if self.schema is not None:
+            _require_mapping(
+                "schema",
+                self.schema,
+                'the type of each column to convert, such as {"id": pyarrow.int64()}',
+            )
             for name, arrow in self.schema.items():
                 if not isinstance(arrow, pa.DataType):
                     msg = (
@@ -171,7 +176,7 @@ class Soul:
         """
         try:
             file = _Node(json.loads(text, object_pairs_hook=_unique_keys), "")
-        except ValueError as err:
+        except (RecursionError, ValueError) as err:  # the first from a file nested too deeply
             msg = (
                 f"The baseline file is not valid JSON: {err}. The usual cause is a merge conflict "
                 f"whose markers are still in the file. {_REMEDY}"
@@ -306,7 +311,17 @@ def require_bool(option: str, given: object, *, allowed: str = "True or False") 
         OptionError: If the value is not a bool.
     """
     if type(given) is not bool:
-        msg = f"The option {option} is {given!r}, which is not a bool. Give {allowed}."
+        kind = type(given).__name__
+        msg = f"The option {option} is a {kind}, which is not a bool. Give {allowed}."
+        raise OptionError(msg)
+
+
+def _require_mapping(option: str, given: object, allowed: str) -> None:
+    if not isinstance(given, Mapping):
+        msg = (
+            f"The {option} is a {type(given).__name__}, which does not say what column it is for. "
+            f"Give {allowed}."
+        )
         raise OptionError(msg)
 
 

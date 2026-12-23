@@ -387,7 +387,9 @@ Confirmed at sign-off (owner, 2026-12-23):
   directory=".icecrown")` returns a `Soul`. `verify(table, name, *, schema=None, rounding=None,
   row_order=None, column_order=None, nan_is_null=None, index=None, directory=".icecrown")` returns a
   `VerifyResult`; `None` means the recorded option. Drift is a result, not an exception, and the library
-  prints nothing. If the baseline records no `index`, `verify` accepts the one passed.
+  prints nothing. If the baseline records no `index`, `verify` accepts the one passed. `Soul` has the
+  fields of the baseline file, with `to_json()` and `from_json()`; `Column` and `CaptureOptions` are
+  exported with it.
 - **`VerifyResult`.** `matches`, `baseline`, `actual`, `changed_columns`, `added_columns`,
   `removed_columns`, `retyped_columns`, `unfit_columns` and `notes`; it is true only when it matches.
 - **Exceptions**, under `IcecrownError`: `UnsupportedDataError`, `DeclaredSchemaError`, `OptionError`,
