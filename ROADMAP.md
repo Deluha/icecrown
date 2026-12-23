@@ -11,9 +11,9 @@ Three marks show how firm a value is:
   design), and accepted by the owner the same day. It binds like a *proposed* default.
 - *suggested* — drafted by the review of 2026-12-23 and **not accepted**. It binds nothing, and where it
   differs from the text around it, that text stands. The sign-off of the phase it is listed under puts it
-  to the owner like an item with no default. Accepted, it is folded into the text and dated, as S1 to S9
-  were on 2026-12-23; refused, it is deleted. Each one carries a number (S10, S11, …) and a [confidence
-  label](.claude/skills/project-icecrown-development/references/recipes.md#decision-format).
+  to the owner like an item with no default. Accepted, it is folded into the text and dated; refused, it
+  is deleted. Each one carries a number (S10, S11, …; S1 to S9 were accepted on 2026-12-23) and a
+  [confidence label](.claude/skills/project-icecrown-development/references/recipes.md#decision-format).
 
 ## What Project Icecrown is
 
@@ -117,7 +117,7 @@ Accepted as proposed (owner, 2026-11-25):
   separate, both written from the first commit. Migrations are owed only from the 0.1.0 tag on.
 - **Compatibility promise.** What is public, what 0.x may break and how a deprecation is announced is
   written down in Phase 0, in [docs/compatibility.md](docs/compatibility.md), and published with the
-  release.
+  release (the list here became a link: owner, 2026-12-23).
 
 ### Status
 
@@ -308,9 +308,9 @@ made canonical); NaN and null (*revised*: one value by default, because pandas c
 in a float column; an option keeps them distinct); rounding (*revised*, replacing "N significant
 digits": an opt-in number of decimal places per column, documented as unstable at rounding boundaries —
 the recommended route for floats is a frozen copy with tolerances, Phase 4); timestamps (*revised*:
-zone-aware values are hashed as UTC instants with the zone recorded in the schema; naive and aware
-never match each other; one fixed integer unit); decimals (*revised*: the numeric value is hashed,
-the scale is recorded in the schema); column order (*proposed*: recorded, not hashed unless asked);
+zone-aware values are hashed as UTC instants with the zone recorded beside the schema hash; naive and
+aware never match each other; one fixed integer unit); decimals (*revised*: the numeric value is hashed,
+the scale is recorded beside the schema hash); column order (*proposed*: recorded, not hashed unless asked);
 per-column fingerprints in the baseline file (*revised*: on by default, with an option to leave them
 out, since they reveal more about low-cardinality columns); the baseline file's JSON layout with a
 sample; the `.icecrown/` layout; the signatures of `freeze` and `verify`; the throughput target
@@ -342,15 +342,17 @@ Decided (owner, 2026-12-23):
   schema.
 - **Time zone and decimal scale.** Recorded, not hashed, so equal instants and equal amounts match across
   sources; a change in either is reported as information.
-- **A column of Arrow type `null`.** An empty or all-null column whose source declares no type arrives as
-  `null`, which is a logical type of its own and matches only itself. Such a column therefore reads as
-  retyped once it holds values, unless a declared schema gives its type.
+- **A column of Arrow type `null`.** An empty or all-null column can arrive as `null`: from pandas
+  objects, from a Parquet file pandas wrote from them, or from a SQLite query. `null` is a logical type
+  of its own and matches only itself. Such a column therefore reads as retyped when it is empty on one
+  run and not on the other, unless a declared schema gives its type.
 - **Floats.** After widening, 0.5 matches in every width and 0.1 does not, because the stored values
   differ.
 - **Column fingerprints.** Each is the same order-insensitive sum as the content fingerprint. A value
   swapped between two rows therefore moves the content but no column. When the baseline holds column
-  fingerprints, `verify` says so: "the same values, paired differently across rows". An order-sensitive
-  snapshot has a message for reordered rows.
+  fingerprints, `verify` says so: "the same values, paired differently across rows". In an
+  order-sensitive snapshot, reordered rows also move the content and no column, so its message names both
+  causes.
 - **Frozen copy name.** With rounding on, or with NaN and null treated as one, two datasets with
   different values can share a content fingerprint, so a copy named by it could hold another snapshot's
   values. Named after its snapshot, an ignored copy can be out of date after a branch switch; the check
