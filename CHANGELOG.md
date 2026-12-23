@@ -15,5 +15,7 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   its checkers, the one verify command, CI on Python 3.11–3.15 across Linux, macOS and Windows, supply
   chain hardening, the release pipeline with trusted publishing and attestations, and the
   documentation site with the compatibility promise.
+- Phase 1, Frostmourne: the [fingerprint specification](docs/reference/fingerprint-spec.md), version 1,
+  with test vectors.
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main
