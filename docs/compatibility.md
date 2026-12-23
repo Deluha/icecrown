@@ -15,6 +15,9 @@ announced.
 - The fingerprint specification ([reference](reference/fingerprint-spec.md)).
 - The JSON report schema.
 
+The command, the pytest plugin, `icecrown.toml` and the JSON report do not exist yet; each is public from
+the release that ships it.
+
 Everything else is private and may change in any release: every module or name that starts with an
 underscore, the wording and layout of console output and Markdown reports, and the banner.
 

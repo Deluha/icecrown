@@ -4,13 +4,13 @@
 or pull request, and see exactly which rows, columns and values moved when it changed.
 
 ```{note}
-Project Icecrown is in development; no feature has shipped yet. The plan is in the repository's
-`ROADMAP.md`.
+Project Icecrown is in development, and nothing is released yet. `freeze` and `verify` are usable from
+Python: see the [user guide](user-guide.md). The plan is in the repository's `ROADMAP.md`.
 ```
 
 The baseline is a small, hash-only text file committed next to the code, and the same logical data,
-with the same column names and logical types, gives the same fingerprint whether it arrives as a
-DataFrame, a CSV, a Parquet file or a SQL result.
+with the same column names and logical types, gives the same fingerprint whether it arrives as an
+Arrow table or a pandas DataFrame. CSV, Parquet and SQL sources are planned.
 
 ```{toctree}
 :maxdepth: 2

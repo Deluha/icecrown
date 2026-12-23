@@ -7,12 +7,14 @@ and accepting an intended change.
 
 ## Installation
 
+Nothing is released on PyPI yet. From the first release on:
+
 ```bash
 pip install icecrown
 ```
 
-The only runtime dependency is `pyarrow`. The pandas adapter and the SQL source are optional extras:
-`pip install "icecrown[pandas]"` and `pip install "icecrown[sql]"`.
+The only runtime dependency is `pyarrow`. DataFrames need the optional extra for pandas:
+`pip install "icecrown[pandas]"`.
 
 ## Freeze and verify
 
@@ -50,12 +52,26 @@ the file to freeze the snapshot again. When it refuses anything, it writes nothi
 | `nan_is_null` | `True` | Whether a NaN is a missing value |
 | `index` | `None` | Whether the [index of a DataFrame](#dataframes) is data |
 | `column_fingerprints` | `True` | Whether to record a fingerprint of each column, which names the columns that changed |
-| `frozen_copy` | `False` | Whether to keep the values too, in `.icecrown/frozen/`, which stays out of version control |
+| `frozen_copy` | `False` | Whether to keep the values too, in `.icecrown/frozen/`, which stays out of version control [unless you commit it](#what-the-store-reveals) |
 | `directory` | `".icecrown"` | The store folder |
 
 `verify` uses the options that the baseline recorded, so it needs only the table, the name and the
 `directory`. It accepts the first six as well, and raises an `OptionError` when one differs from the
 recorded value.
+
+Rounding does not absorb every small difference: two values that differ only in the last bit can lie on
+either side of a rounding boundary, and then round to different results. With `rounding={"amount": 2}`,
+2.675 and the float just below it do not match.
+
+### What the store reveals
+
+A baseline holds no values, but its hashes are not salted. The fingerprint of a column with few distinct
+values says the most: someone who can guess the values can check the guess against the committed file.
+`column_fingerprints=False` leaves the column fingerprints out; the content fingerprint, which stays, has
+[the same limit](compatibility.md#what-the-fingerprint-does-not-promise).
+
+A frozen copy holds the values themselves. Committing a small one is a supported choice, and it puts those
+values in version control; the [store format](reference/store-format.md#frozen-copy) says how.
 
 ### The result
 
