@@ -295,7 +295,7 @@ The lead feature. After this phase the Python API can freeze a table and say whe
 | 5 | Schema fingerprint: column names and logical types. Storage width, time zone, decimal scale, column order and observed nullability are recorded beside it but are not part of the hash. |
 | 6 | The soul: the baseline object (store-format version, spec version, name, schema, row count, schema and content fingerprints, one fingerprint per column, capture options) with a stable JSON form — sorted keys, LF line endings, no timestamp, no user or machine name. |
 | 7 | The Frozen Throne: `.icecrown/snapshots/<name>.json`, one file per snapshot, which *is* the accepted baseline; snapshot names validated (no path traversal, safe on case-insensitive and Windows file systems); atomic writes. |
-| 8 | Optional frozen copy: `.icecrown/frozen/<name>.parquet`, named after its snapshot and replaced with its baseline, written only on request, verified against the fingerprint when read. |
+| 8 | Optional frozen copy: `.icecrown/frozen/<name>.parquet`, named after its snapshot, written only on request, replaced with its baseline or deleted when the new baseline has no copy, verified against the fingerprint when read. |
 | 9 | Public API: `freeze(table, name, …)`, with an optional schema, and `verify(table, name, …)` returning a result object, `Soul`, the exception hierarchy; the pandas adapter behind the optional extra, which refuses a non-default index unless the caller says whether it is data. |
 | 10 | Tests: the spec's test vectors; cross-platform golden fingerprints pinned across the CI matrix; property-based tests (row permutation never changes the fingerprint, a duplicated row always does, the same logical data through numpy-backed pandas, nullable pandas and Arrow, with a declared schema, gives the same fingerprint, a frozen copy reads back to its own fingerprint). |
 | 11 | Benchmark suite (opt-in, not a CI gate) with a recorded throughput baseline. |
@@ -356,6 +356,9 @@ Decided (owner, 2026-12-23):
   different values can share a content fingerprint, so a copy named by it could hold another snapshot's
   values. Named after its snapshot, an ignored copy can be out of date after a branch switch; the check
   on reading reports that unless the two fingerprints are equal.
+- **An old frozen copy.** When a baseline is replaced and no new copy is requested, the old copy is
+  deleted. Left in place, it would hold the values of the old baseline and fail its check at the next
+  read, unless the two fingerprints are equal. A deleted copy that was not committed cannot be recovered.
 
 ### Phase 2 — Gunship Battle: sources, the command and the basic gate
 
