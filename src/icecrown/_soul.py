@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, fields
 from typing import NamedTuple, NoReturn, TypeGuard, TypeVar
 
-import pyarrow as pa  # type: ignore[import-untyped]  # pyarrow ships no type information
+import pyarrow as pa
 
 from icecrown._errors import BaselineFormatError, DeclaredSchemaError, OptionError
 from icecrown._fingerprint import fingerprint

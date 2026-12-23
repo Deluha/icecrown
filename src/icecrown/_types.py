@@ -11,8 +11,8 @@ import re
 from enum import Enum
 from typing import TYPE_CHECKING
 
-import pyarrow as pa  # type: ignore[import-untyped]  # pyarrow ships no type information
-import pyarrow.compute as pc  # type: ignore[import-untyped]  # pyarrow ships no type information
+import pyarrow as pa
+import pyarrow.compute as pc
 
 from icecrown._errors import DeclaredSchemaError, UnsupportedDataError
 

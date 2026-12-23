@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-import pyarrow as pa  # type: ignore[import-untyped]  # pyarrow ships no type information
+import pyarrow as pa
 
 from icecrown._errors import UnsupportedDataError
 

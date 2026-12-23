@@ -8,8 +8,8 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, NoReturn
 
-import pandas as pd  # type: ignore[import-untyped]  # the stubs of pandas are not a dependency
-import pyarrow as pa  # type: ignore[import-untyped]  # pyarrow ships no type information
+import pandas as pd
+import pyarrow as pa
 import pytest
 
 from icecrown import (

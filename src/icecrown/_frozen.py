@@ -7,8 +7,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import pyarrow as pa  # type: ignore[import-untyped]  # pyarrow ships no type information
-import pyarrow.parquet as pq  # type: ignore[import-untyped]  # pyarrow ships no type information
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 from icecrown._errors import DeclaredSchemaError, FrozenCopyError, UnsupportedDataError
 from icecrown._soul import capture

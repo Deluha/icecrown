@@ -11,8 +11,8 @@ import decimal
 from typing import TYPE_CHECKING
 
 import numpy as np  # not a dependency of its own: pandas needs it
-import pandas as pd  # type: ignore[import-untyped]  # the stubs of pandas are not a dependency
-import pyarrow as pa  # type: ignore[import-untyped]  # pyarrow ships no type information
+import pandas as pd
+import pyarrow as pa
 
 from icecrown._errors import OptionError, UnsupportedDataError
 

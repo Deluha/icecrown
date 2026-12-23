@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import pyarrow as pa  # type: ignore[import-untyped]  # pyarrow ships no type information
+import pyarrow as pa
 
 from icecrown._errors import OptionError
 from icecrown._frozen import delete_copy, write_copy
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     import os
     from collections.abc import Iterable, Mapping
 
-    import pandas as pd  # type: ignore[import-untyped]  # its stubs are not a dependency
+    import pandas as pd
 
 _TIMESTAMPS = {LogicalType.TIMESTAMP.value, LogicalType.TIMESTAMP_AWARE.value}
 

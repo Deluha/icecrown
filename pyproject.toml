@@ -129,6 +129,10 @@ enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool", "po
 module = ["pytest_socket"]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = ["pyarrow.*", "pandas.*"]  # neither ships type information
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 minversion = "9.0"
 testpaths = ["tests"]

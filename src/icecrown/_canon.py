@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import pyarrow as pa  # type: ignore[import-untyped]  # pyarrow ships no type information
-import pyarrow.compute as pc  # type: ignore[import-untyped]  # pyarrow ships no type information
+import pyarrow as pa
+import pyarrow.compute as pc
 
 from icecrown._errors import UnsupportedDataError
 from icecrown._types import DAY_IN_MILLISECONDS, LogicalType, logical_type, nan_to_null
