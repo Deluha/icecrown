@@ -21,6 +21,11 @@ if TYPE_CHECKING:
 
 DAY_IN_MILLISECONDS = 86_400_000
 _DECIMAL_STEP = 9
+_EXTENSION_KEY = b"ARROW:extension:name"
+
+# A time zone that is a file path. Not left to pathlib: whether it finds a root in `//x` depends on
+# the version of Python.
+_PATH_ZONE = re.compile(r"(?:[A-Za-z]:)?[/\\]")
 
 
 class LogicalType(Enum):
@@ -64,7 +69,10 @@ _ARROW_TYPES: tuple[tuple[Callable[[pa.DataType], bool], LogicalType], ...] = (
     (pa.types.is_date, LogicalType.DATE),
     (pa.types.is_time, LogicalType.TIME),
     (lambda arrow: pa.types.is_timestamp(arrow) and arrow.tz is None, LogicalType.TIMESTAMP),
-    (pa.types.is_timestamp, LogicalType.TIMESTAMP_AWARE),
+    (
+        lambda arrow: pa.types.is_timestamp(arrow) and not _PATH_ZONE.match(arrow.tz),
+        LogicalType.TIMESTAMP_AWARE,
+    ),
     (pa.types.is_duration, LogicalType.DURATION),
     (pa.types.is_decimal, LogicalType.DECIMAL),
     (pa.types.is_null, LogicalType.NULL),
@@ -81,6 +89,10 @@ _REPEATABLE = {
     pa.float16(): pa.float64(),
 }
 
+_NOT_SUPPORTED = (
+    ", which cannot be fingerprinted: nested, interval and extension types are not supported"
+)
+
 # The names with parameters, which `pa.type_for_alias` cannot read.
 _ZONED_NAME = re.compile(r"timestamp\[(\w+), tz=(.+)\]", re.DOTALL)
 _FIXED_SIZE_NAME = re.compile(r"fixed_size_binary\[(\d+)\]")
@@ -95,18 +107,14 @@ def logical_type(name: str, arrow: pa.DataType) -> LogicalType:
         arrow: The Arrow type; a dictionary or run-end encoded one counts as the type of its values.
 
     Raises:
-        UnsupportedDataError: If the type is nested, an interval, an extension type or unknown.
+        UnsupportedDataError: If the type is nested, an interval, an extension type or unknown, or
+            if its time zone is a file path.
     """
     plain = plain_type(arrow)
     for matches, logical in _ARROW_TYPES:
         if matches(plain):
             return logical
-    msg = (
-        f'Column "{name}" has the type {_kind(plain)}, which cannot be fingerprinted: nested, '
-        "interval and extension types are not supported. Convert the column to a supported type or "
-        "leave it out."
-    )
-    raise UnsupportedDataError(msg)
+    raise _unsupported(name, _refusal(plain))
 
 
 def declared_type(name: str, arrow: pa.DataType) -> pa.DataType:
@@ -123,10 +131,7 @@ def declared_type(name: str, arrow: pa.DataType) -> pa.DataType:
     try:
         logical_type(name, plain)
     except UnsupportedDataError:
-        msg = (
-            f'Column "{name}" is declared as {_kind(plain)}, which cannot be fingerprinted. '
-            "Declare a supported type."
-        )
+        msg = f'Column "{name}" is declared as {_refusal(plain)}. Declare a supported type.'
         raise DeclaredSchemaError(msg) from None
     return plain
 
@@ -135,8 +140,9 @@ def prepare(table: pa.Table) -> pa.Table:
     """Check a table and return it with every column decoded, ready for hashing.
 
     Raises:
-        UnsupportedDataError: If a column name is duplicated, a column's type is unsupported, or a
-            `date64` value is not a whole number of days.
+        UnsupportedDataError: If a column name is duplicated, a column's type is unsupported, the
+            metadata of its field names an extension type, or a `date64` value is not a whole number
+            of days.
     """
     seen: set[str] = set()
     for index, name in enumerate(table.column_names):
@@ -147,6 +153,11 @@ def prepare(table: pa.Table) -> pa.Table:
             )
             raise UnsupportedDataError(msg)
         seen.add(name)
+        extension = (table.field(index).metadata or {}).get(_EXTENSION_KEY)
+        if extension is not None:
+            # A pyarrow that does not know the type leaves the key and gives the storage type. One
+            # that knows it refuses the column, and both have to do the same.
+            raise _unsupported(name, _extension(extension.decode(errors="replace")))
         column = table.column(index)
         logical_type(name, column.type)
         if plain_type(column.type) != column.type:
@@ -273,10 +284,27 @@ def without_parameters(name: str) -> str:
     return re.split(r"[\[<(]", name, maxsplit=1)[0]
 
 
-def _kind(plain: pa.DataType) -> str:
+def _unsupported(name: str, refusal: str) -> UnsupportedDataError:
+    return UnsupportedDataError(
+        f'Column "{name}" has the type {refusal}. Convert the column to a supported type or leave '
+        "it out."
+    )
+
+
+def _refusal(plain: pa.DataType) -> str:
+    """Return the kind of a type that is refused, and why, as part of a sentence."""
+    if pa.types.is_timestamp(plain):
+        return (
+            "timestamp with a file path as its time zone, which cannot be fingerprinted: a path "
+            "can hold a user name, so the zone must be given by name, such as Europe/Paris"
+        )
     if isinstance(plain, pa.BaseExtensionType):
-        return f"extension<{without_parameters(plain.extension_name)}>"
-    return without_parameters(str(plain))
+        return _extension(plain.extension_name)
+    return without_parameters(str(plain)) + _NOT_SUPPORTED
+
+
+def _extension(name: str) -> str:
+    return f"extension<{without_parameters(name)}>{_NOT_SUPPORTED}"
 
 
 def _decode(array: pa.Array) -> pa.Array:

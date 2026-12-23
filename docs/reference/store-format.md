@@ -42,7 +42,9 @@ One JSON file per snapshot, meant to be committed. The same data and options alw
   below U+0020;
 - keys sorted by Unicode code point, two spaces of indent, LF line endings and one at the end of the
   file;
-- no time of capture, no user or machine name, no path, no cell value and no row hash.
+- no time of capture, no user or machine name, no path, no cell value and no row hash. The names of the
+  snapshot, its columns and its time zones are written as they are given, except that a time zone is
+  never a [file path](fingerprint-spec.md#logical-types).
 
 A file whose line endings version control turned into CRLF is read all the same.
 
@@ -117,7 +119,7 @@ A table of three orders, whose `order_id` arrived as a float and was declared as
 | `name` | The name of the column |
 | `scale` | The decimal scale; only on a column that arrived as a decimal |
 | `storage` | The [name](#type-names) of the Arrow type, without the precision and scale of a decimal or the time zone of a timestamp |
-| `time_zone` | The time zone; only on a column that arrived as a zone-aware timestamp |
+| `time_zone` | The time zone, never a [file path](fingerprint-spec.md#logical-types); only on a column that arrived as a zone-aware timestamp |
 | `type` | The [logical type](fingerprint-spec.md#logical-types) |
 
 In `storage`, an encoded column is written with the type of its values: `dictionary<string>` or

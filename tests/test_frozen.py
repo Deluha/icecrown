@@ -279,8 +279,7 @@ def test_any_table_comes_back_with_its_fingerprint(
 
 
 def test_no_metadata_is_stored(store: Path) -> None:
-    # Another pyarrow would read the field back as an extension type, which cannot be captured.
-    field = pa.field("key", pa.binary(16), metadata={"ARROW:extension:name": "arrow.uuid"})
+    field = pa.field("key", pa.binary(16), metadata={"comment": "ann@example.org"})
     schema = pa.schema([field], metadata={"pandas": "{}"})
     captured = take(pa.table([pa.array([b"k" * 16, None], pa.binary(16))], schema=schema))
     assert captured.values.schema.metadata

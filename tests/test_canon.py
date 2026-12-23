@@ -174,6 +174,8 @@ VECTORS = {
     },
     ("time", "00:00:00"): make([0], pa.time32("s")),
     ("time", "23:59:59.999999999"): make([86_400 * 10**9 - 1], pa.time64("ns")),
+    ("time", "24:00:00"): make([86_400], pa.time32("s")),
+    ("time", "-1 second"): make([-1], pa.time32("s")),
     **{
         ("timestamp", text): text_cast(text, arrow)
         for text, arrow in (
@@ -203,6 +205,15 @@ def test_the_value_bytes_are_the_published_vectors() -> None:
     for logical, value, tag, length, content in rows:
         head = struct.pack("<I", 1) + b"x" + struct.pack("<BI", int(tag), int(length))
         assert encode("x", VECTORS[logical, value]).to_pylist() == [head + bytes.fromhex(content)]
+
+
+@pytest.mark.parametrize(("value", "seconds"), [("24:00:00", 86_400), ("-1 second", -1)])
+def test_a_time_outside_a_day_has_the_published_bytes_in_the_reference_too(
+    value: str, seconds: int
+) -> None:
+    published = {row[1]: row[-1] for row in reference.published("Value bytes") if row[0] == "time"}
+    content = reference.value_bytes(LogicalType.TIME, seconds * 10**9)
+    assert content.hex() == published[value]
 
 
 def test_the_cells_are_those_of_the_published_table() -> None:

@@ -87,6 +87,11 @@ UNSUPPORTED = [
     ),
 ]
 
+PATH_ZONES = [
+    *("/x", "/home/ann/tz", "//x", "\\x", "C:\\x", "c:/Users/ann/tz"),
+    *("\\\\server\\share\\x", "\\\\server"),
+]
+
 # The conversions of the specification between two different logical types.
 CROSSINGS = {
     (LogicalType.INTEGER, LogicalType.FLOAT),
@@ -162,6 +167,40 @@ def test_a_pandas_extension_type_is_named_by_its_extension_name() -> None:
     periods = pa.array(pd.period_range("2026-01-01", periods=2, freq="D"))
     with pytest.raises(UnsupportedDataError, match=r"extension<pandas\.period>, which"):
         logical_type("month", periods.type)
+
+
+@pytest.mark.parametrize("zone", PATH_ZONES)
+def test_a_time_zone_that_is_a_file_path_is_refused_and_not_shown(zone: str) -> None:
+    arrow = pa.timestamp("us", zone)
+    dictionary = pa.dictionary(pa.int8(), arrow)
+    for one in (arrow, dictionary, pa.run_end_encoded(pa.int32(), dictionary)):
+        with pytest.raises(UnsupportedDataError) as caught:
+            prepare(pa.table({"paid": pa.chunked_array([], type=one)}))
+        with pytest.raises(DeclaredSchemaError) as declared:
+            CaptureOptions(schema={"paid": one})
+        refusal = "timestamp with a file path as its time zone, which"
+        assert f'"paid" has the type {refusal}' in str(caught.value)
+        assert f'"paid" is declared as {refusal}' in str(declared.value)
+        for message in (str(caught.value), str(declared.value)):
+            assert "by name, such as Europe/Paris." in message
+            assert "extension" not in message
+            assert zone not in message
+    with pytest.raises(ValueError, match="No supported Arrow type"):
+        type_named(str(arrow))
+
+
+@pytest.mark.parametrize(
+    "zone",
+    [
+        *("UTC", "+02:00", "-05:30", "Europe/Paris", "America/Argentina/Buenos_Aires"),
+        *("Etc/GMT+5", "C:x", "CC:/x"),
+    ],
+)
+def test_any_other_time_zone_is_accepted(zone: str) -> None:
+    arrow = pa.timestamp("us", zone)
+    assert logical_type("x", arrow) is LogicalType.TIMESTAMP_AWARE
+    assert type_named(str(arrow)) == arrow
+    assert CaptureOptions(schema={"x": arrow}).schema == {"x": arrow}
 
 
 # --- Type names --------------------------------------------------------------------------------
@@ -277,6 +316,58 @@ def test_prepare_refuses_a_duplicate_name() -> None:
 def test_prepare_refuses_an_unsupported_column() -> None:
     with pytest.raises(UnsupportedDataError, match='"tags"'):
         prepare(pa.table({"id": [1], "tags": [[1, 2]]}))
+
+
+def named_as_extension(values: pa.Array, extension: str | bytes) -> pa.Table:
+    """Build the table that a pyarrow gives which does not know the extension type of a column."""
+    field = pa.field("key", values.type, metadata={"ARROW:extension:name": extension})
+    return pa.table([values], schema=pa.schema([field]))
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        pa.array([b"k" * 16, None], pa.binary(16)),
+        pa.array([], pa.binary(16)),
+        pa.nulls(2, pa.binary(16)),
+        pa.nulls(2),
+        pa.array(["a", "a"]).dictionary_encode(),
+        pa.RunEndEncodedArray.from_arrays(pa.array([2], pa.int32()), ["a"]),
+    ],
+    ids=["values", "empty", "all-null", "null", "dictionary", "runs"],
+)
+def test_a_stripped_extension_type_is_refused_as_a_known_one_is(values: pa.Array) -> None:
+    with pytest.raises(UnsupportedDataError) as known:
+        logical_type("key", pa.uuid())
+    with pytest.raises(UnsupportedDataError) as stripped:
+        prepare(named_as_extension(values, "arrow.uuid"))
+    assert str(stripped.value) == str(known.value)
+
+
+@pytest.mark.parametrize(
+    ("extension", "kind"),
+    [
+        ("geo.point[ann@example.org]", "extension<geo.point>"),
+        ("geo.point<ann@example.org>", "extension<geo.point>"),
+        ("geo.point(ann@example.org)", "extension<geo.point>"),
+        (b"\xffgeo[ann@example.org]", "extension<\ufffdgeo>"),
+        ("", "extension<>"),
+    ],
+    ids=ascii,
+)
+def test_the_name_of_a_stripped_extension_type_is_not_trusted(
+    extension: str | bytes, kind: str
+) -> None:
+    with pytest.raises(UnsupportedDataError) as caught:
+        prepare(named_as_extension(pa.array([1]), extension))
+    assert f'"key" has the type {kind}, which' in str(caught.value)
+    assert "ann@example.org" not in str(caught.value)
+
+
+def test_other_metadata_of_a_field_does_not_matter() -> None:
+    field = pa.field("id", pa.int64(), metadata={"ARROW:extension:metadata": "", "unit": "m"})
+    table = pa.table([pa.array([1])], schema=pa.schema([field]))
+    assert prepare(table).equals(table)
 
 
 @pytest.mark.parametrize(("logical", "arrow"), TYPE_PAIRS, ids=str)

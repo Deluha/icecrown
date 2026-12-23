@@ -46,13 +46,26 @@ unit of a timestamp and dictionary or run-end encoding make no difference.
   pattern `7ff8000000000000` (most significant byte first).
 - **Strings.** No Unicode normalisation: `é` written as one code point and as two are different
   values.
+- **Times.** A `time` that is negative, or of 24 hours or more, is accepted and hashed as the number it
+  is.
 - **Seconds and nanoseconds.** The seconds are rounded down, so the nanoseconds are always between 0
   and 999 999 999, also before 1970 and in a negative duration.
 - **Decimals.** An optional `-`, the digits of the coefficient without leading or trailing zeros, `E`,
   and the exponent as a plain integer: `1.10` is `11E-1` and `100` is `1E2`. Zero is `0E0`.
 
-These are refused: nested types, interval and extension types, a `date64` that is not a whole number
-of days, a value of 4 GiB or more, and a column name that is duplicated or is not a string.
+These are refused:
+
+- nested types, interval types and extension types. A column whose Arrow field has the metadata key
+  `ARROW:extension:name` is of an extension type, whatever its type and values, because a reader that
+  does not know the type gives the storage type and usually leaves the key. Where a reader leaves
+  neither the type nor the key, the column is an ordinary one. The metadata of a declared schema is not
+  read;
+- a `timestamp`, in the table or declared, whose time zone is a file path: one that starts with `/` or
+  `\`, or with an ASCII letter, a colon and then `/` or `\`. Any other time zone is accepted;
+- a `date64` that is not a whole number of days;
+- a `time` whose number of nanoseconds does not fit in `i64`;
+- a value of 4 GiB or more;
+- a column name that is duplicated or is not a string.
 
 ## Before hashing
 
@@ -147,6 +160,8 @@ not.
 | date | 9999-12-31 | 6 | 8 | `a0c02c0000000000` |
 | time | 00:00:00 | 7 | 8 | `0000000000000000` |
 | time | 23:59:59.999999999 | 7 | 8 | `ffff4e91944e0000` |
+| time | 24:00:00 | 7 | 8 | `00004f91944e0000` |
+| time | -1 second | 7 | 8 | `003665c4ffffffff` |
 | timestamp | 1970-01-01 00:00:00 | 8 | 12 | `000000000000000000000000` |
 | timestamp | 1969-12-31 23:59:59.999999999 | 8 | 12 | `ffffffffffffffffffc99a3b` |
 | timestamp | 2026-12-23 09:30:00.123456 | 8 | 12 | `98942b6b0000000000ca5b07` |

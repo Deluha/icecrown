@@ -246,6 +246,35 @@ def test_a_declared_struct_is_refused_and_its_field_names_are_not_shown(
         assert "ann@example.org" not in str(caught.value)
 
 
+def test_a_stripped_extension_type_is_refused_whatever_is_declared(store: Path) -> None:
+    plain = one([b"k" * 16], pa.binary(16))
+    field = pa.field("x", pa.binary(16), metadata={"ARROW:extension:name": "arrow.uuid"})
+    stripped = plain.cast(pa.schema([field]))
+    schema = pa.schema({"x": pa.binary(16)})
+    with pytest.raises(UnsupportedDataError, match=r"extension<arrow\.uuid>"):
+        freeze(stripped, "keys", schema=schema, directory=store)
+    assert not store.exists()
+    freeze(plain, "keys", schema=schema, directory=store)
+    with pytest.raises(UnsupportedDataError, match=r"extension<arrow\.uuid>"):
+        verify(stripped, "keys", directory=store)
+    # The remedy of the user guide, which has to work for a pyarrow that knows the type as well.
+    known = pa.ExtensionArray.from_storage(pa.uuid(), pa.array([b"k" * 16], pa.binary(16)))
+    for table in (stripped, pa.table({"x": known})):
+        assert verify(
+            with_column(table, "x", table["x"].cast(pa.binary(16))), "keys", directory=store
+        )
+
+
+def test_a_time_zone_that_is_a_file_path_is_refused_until_it_has_a_name(store: Path) -> None:
+    table = one([0, None], pa.timestamp("us", "/home/ann/tz"))
+    with pytest.raises(UnsupportedDataError, match="file path"):
+        freeze(table, "payments", directory=store)
+    assert not store.exists()
+    named = pa.timestamp("us", "Europe/Paris")
+    freeze(with_column(table, "x", table["x"].cast(named)), "payments", directory=store)
+    assert verify(one([0, None], named), "payments", directory=store)
+
+
 MAIL = pd.DataFrame({"mail": ["ann@example.org"]})
 
 

@@ -54,8 +54,7 @@ def write_copy(directory: Path, captured: Capture) -> None:
     columns = [
         _storable(name, column) for name, column in zip(names, captured.values.columns, strict=True)
     ]
-    # From columns and names only: metadata is not stored, and that of an extension type would make
-    # another pyarrow read the column as one.
+    # From columns and names only, because the store format keeps no metadata.
     table = pa.table([*columns, captured.row_hashes], names=[*names, _ROW_HASH])
     with atomic_write(path) as file:
         pq.write_table(table, file)

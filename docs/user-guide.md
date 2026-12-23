@@ -108,6 +108,20 @@ use, such as a number or a path with a null character for `directory`, may raise
 `ValueError`; and malformed Arrow data, such as run ends that do not increase, may raise an error of
 pyarrow.
 
+### Refused columns
+
+The [specification](reference/fingerprint-spec.md#logical-types) lists what is refused. Two cases can
+surprise:
+
+- **An extension type**, such as `arrow.uuid`, is also refused where pyarrow does not know it and shows
+  the plain type it is stored as, as long as the metadata of the field names it. Cast the column to that
+  type: `table.set_column(0, "key", table["key"].cast(pyarrow.binary(16)))`, with 0 for the position of
+  the column.
+- **A time zone read from a file** can have the path as its name. Give the name of the zone, which keeps
+  every instant: `table["paid_at"].cast(pyarrow.timestamp("us", "Europe/Paris"))`, or for a datetime
+  column of a DataFrame `frame["paid_at"].dt.tz_convert("Europe/Paris")`. Convert an `object` column with
+  `pandas.to_datetime(frame["paid_at"], utc=True)` first.
+
 ### DataFrames
 
 A DataFrame and an Arrow table with the same data and types have the same fingerprints. pandas has no

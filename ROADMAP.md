@@ -402,6 +402,16 @@ Confirmed at sign-off (owner, 2026-12-23):
   without column fingerprints. The spike took 7.4 and 1.5 seconds on Python 3.11 with pyarrow 18.0.0, and
   5.3 and 1.3 on Python 3.13 with pyarrow 26.0.1 (2.1 GHz Xeon). A target, not a CI gate.
 
+Decided before the pull request (owner, 2026-12-23):
+
+- **Extension types that pyarrow does not know.** A column whose field metadata names an extension type is
+  refused, as it is by a pyarrow that knows the type.
+- **Time zones.** A zone that is a file path is refused, in a table and in a declared schema: a baseline
+  records the zone, and a path can hold a user name.
+- **Times too large.** A `time` that does not fit in 64 bits as nanoseconds is refused.
+- **Times outside a day.** A `time` that is negative, or of 24 hours or more, is accepted and hashed as the
+  number it is.
+
 ### Phase 2 — Gunship Battle: sources, the command and the basic gate
 
 After this phase the command line can freeze, verify and accept at fingerprint level, with exit codes,
