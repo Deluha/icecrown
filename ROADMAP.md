@@ -378,7 +378,8 @@ Confirmed at sign-off (owner, 2026-12-23):
   `fingerprint_spec`, `name`, `options`, `row_count`, `schema_fingerprint`, `store_format`. Each column,
   in table order: `name`, `type` (the logical type hashed), `storage` (the Arrow type that arrived),
   `has_nulls`, `fingerprint` unless left out, and `scale` or `time_zone` where they apply. Options:
-  `column_order`, `index`, `nan_is_null`, `rounding`, `row_order`, `schema`.
+  `column_order`, `index`, `nan_is_null`, `rounding`, `row_order`, `schema`. A declared schema is recorded
+  as type names, one per column, such as `"amount": "decimal128(12, 2)"`.
 - **Frozen copy.** The values before rounding, with an `icecrown.row_hash` column; a table that already
   has a column of that name is refused.
 - **Signatures.** `freeze(table, name, *, schema=None, rounding=None, row_order=False,

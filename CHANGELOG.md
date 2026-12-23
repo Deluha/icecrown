@@ -16,6 +16,6 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   chain hardening, the release pipeline with trusted publishing and attestations, and the
   documentation site with the compatibility promise.
 - Phase 1, Frostmourne: the [fingerprint specification](docs/reference/fingerprint-spec.md), version 1,
-  with test vectors.
+  with test vectors, and the [store format](docs/reference/store-format.md), version 1.
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main

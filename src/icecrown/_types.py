@@ -7,6 +7,7 @@ and never left to pyarrow's own checks alone.
 
 from __future__ import annotations
 
+import re
 from enum import Enum
 from typing import TYPE_CHECKING
 
@@ -79,6 +80,11 @@ _REPEATABLE = {
     pa.float16(): pa.float64(),
 }
 
+# The names with parameters, which `pa.type_for_alias` cannot read.
+_ZONED_NAME = re.compile(r"timestamp\[(\w+), tz=(.+)\]", re.DOTALL)
+_FIXED_SIZE_NAME = re.compile(r"fixed_size_binary\[(\d+)\]")
+_DECIMAL_NAME = re.compile(r"(decimal\d+)\((\d+), (-?\d+)\)")
+
 
 def logical_type(name: str, arrow: pa.DataType) -> LogicalType:
     """Return the logical type of an Arrow type.
@@ -90,7 +96,7 @@ def logical_type(name: str, arrow: pa.DataType) -> LogicalType:
     Raises:
         UnsupportedDataError: If the type is nested, an interval, an extension type or unknown.
     """
-    plain = _plain_type(arrow)
+    plain = plain_type(arrow)
     for matches, logical in _ARROW_TYPES:
         if matches(plain):
             return logical
@@ -120,8 +126,8 @@ def prepare(table: pa.Table) -> pa.Table:
         seen.add(name)
         column = table.column(index)
         logical_type(name, column.type)
-        if _plain_type(column.type) != column.type:
-            plain = _plain_type(column.type)
+        if plain_type(column.type) != column.type:
+            plain = plain_type(column.type)
             column = pa.chunked_array(
                 [_decode(chunk) for chunk in column.chunks], type=_REPEATABLE.get(plain, plain)
             )
@@ -151,7 +157,7 @@ def convert(
         DeclaredSchemaError: If the declared type is unsupported, if the specification has no
             conversion to it, or if a value would change.
     """
-    declared = _plain_type(declared)
+    declared = plain_type(declared)
     source = logical_type(name, column.type)
     try:
         target = logical_type(name, declared)
@@ -194,9 +200,51 @@ def nan_to_null(column: pa.Array | pa.ChunkedArray) -> pa.Array | pa.ChunkedArra
     return pc.if_else(pc.is_nan(values), pa.scalar(None, pa.float64()), values)
 
 
-def _plain_type(arrow: pa.DataType) -> pa.DataType:
+def plain_type(arrow: pa.DataType) -> pa.DataType:
+    """Return the type of the values of an encoded type, and any other type as it is."""
     while pa.types.is_dictionary(arrow) or pa.types.is_run_end_encoded(arrow):
         arrow = arrow.value_type
+    return arrow
+
+
+def storage_name(arrow: pa.DataType) -> str:
+    """Return the name of a column's Arrow type, less what a baseline records in keys of its own.
+
+    That is the scale of a decimal, with its precision, and the time zone of a timestamp.
+    """
+    if pa.types.is_dictionary(arrow):
+        return f"dictionary<{storage_name(arrow.value_type)}>"
+    if pa.types.is_run_end_encoded(arrow):
+        return f"run_end_encoded<{storage_name(arrow.value_type)}>"
+    if pa.types.is_timestamp(arrow):
+        return str(pa.timestamp(arrow.unit))
+    if pa.types.is_decimal(arrow):
+        return str(arrow).split("(")[0]
+    return str(arrow)
+
+
+def type_named(name: str) -> pa.DataType:
+    """Return the supported Arrow type that `str` gives exactly this name.
+
+    Raises:
+        ValueError: If there is none, or if the installed pyarrow does not have it.
+    """
+    try:
+        if match := _ZONED_NAME.fullmatch(name):
+            arrow = pa.timestamp(match[1], match[2])
+        elif match := _FIXED_SIZE_NAME.fullmatch(name):
+            arrow = pa.binary(int(match[1]))
+        elif match := _DECIMAL_NAME.fullmatch(name):
+            arrow = getattr(pa, match[1])(int(match[2]), int(match[3]))
+        else:
+            arrow = pa.type_for_alias(name)
+        logical_type(name, arrow)
+    except (AttributeError, OverflowError, UnsupportedDataError, ValueError):
+        arrow = None
+    # The aliases of pyarrow know other spellings, which would not be written back as they were.
+    if arrow is None or str(arrow) != name:
+        msg = f"No supported Arrow type is named {name!r}"
+        raise ValueError(msg)
     return arrow
 
 

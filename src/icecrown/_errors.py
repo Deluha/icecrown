@@ -11,3 +11,11 @@ class UnsupportedDataError(IcecrownError):
 
 class DeclaredSchemaError(IcecrownError):
     """A column does not fit the type that the schema declares for it."""
+
+
+class OptionError(IcecrownError):
+    """A capture option is invalid, or conflicts with another."""
+
+
+class BaselineFormatError(IcecrownError):
+    """A baseline file cannot be read as the store format describes it."""

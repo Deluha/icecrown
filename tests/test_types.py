@@ -14,8 +14,17 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+import reference
 from icecrown._errors import DeclaredSchemaError, UnsupportedDataError
-from icecrown._types import LogicalType, convert, logical_type, prepare
+from icecrown._types import (
+    LogicalType,
+    convert,
+    logical_type,
+    plain_type,
+    prepare,
+    storage_name,
+    type_named,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -121,6 +130,97 @@ def test_an_unsupported_type_is_refused_by_name(arrow: pa.DataType) -> None:
         logical_type("amount", arrow)
     assert '"amount"' in str(caught.value)
     assert str(arrow) in str(caught.value)
+
+
+# --- Type names --------------------------------------------------------------------------------
+
+
+def names_on_the_page() -> set[str]:
+    """Return the type names in the published list, without the words that explain them."""
+    page = reference.SPEC.with_name("store-format.md").read_text(encoding="utf-8")
+    quoted = re.findall(r"`([^`]+)`", page.split("\n### Type names\n")[1])
+    return {*quoted} - {"float16", "float32", "float64", "s", "ms", "us", "ns"}
+
+
+def test_the_published_names_are_those_of_the_supported_types() -> None:
+    def kind(name: str) -> str:
+        return re.split(r"[\[(]", name)[0]
+
+    narrow = {"decimal32", "decimal64"}
+    published = names_on_the_page()
+    assert {kind(name) for name in published} - narrow == {kind(str(one)) for _, one in TYPE_PAIRS}
+    for name in published:
+        if kind(name) not in narrow or hasattr(pa, kind(name)):
+            assert str(type_named(name)) == name
+
+
+@pytest.mark.parametrize(
+    "arrow",
+    [
+        *(arrow for _, arrow in TYPE_PAIRS),
+        pa.binary(0),
+        pa.timestamp("us", "+05:30"),
+        pa.timestamp("ms", "America/Argentina/Buenos_Aires"),
+        pa.decimal128(38, -3),
+        pa.decimal256(1, 0),
+    ],
+    ids=str,
+)
+def test_a_type_is_found_by_its_name(arrow: pa.DataType) -> None:
+    found = type_named(str(arrow))
+    assert found == arrow
+    assert str(found) == str(arrow)
+
+
+@pytest.mark.parametrize("name", ["decimal32", "decimal64"])
+def test_a_narrow_decimal_is_found_where_pyarrow_has_it(name: str) -> None:
+    if hasattr(pa, name):
+        assert type_named(f"{name}(9, 2)") == getattr(pa, name)(9, 2)
+        assert storage_name(getattr(pa, name)(9, 2)) == name
+    else:
+        with pytest.raises(ValueError, match=name):
+            type_named(f"{name}(9, 2)")
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        # other spellings, most of them known to pyarrow
+        *("float64", "float16", "f8", "INT64", "int64 ", "str", "utf8", "boolean", "date32"),
+        *("timestamp[US]", "timestamp[us,tz=UTC]", "timestamp[us, tz=]", "timestamp[us, tz=UTC"),
+        *("decimal128(12,2)", "decimal128(012, 2)", "decimal128(12, -0)", "decimal(12, 2)"),
+        *("fixed_size_binary[03]", "fixed_size_binary[-1]", "fixed_size_binary"),
+        # impossible or unknown
+        *("decimal128(99, 2)", "decimal128(0, 0)", "decimal128(5, 99999999999)", "decimal99(5, 2)"),
+        *("fixed_size_binary[99999999999]", "timestamp[h, tz=UTC]", "timestamp[us, tz=\ud800]"),
+        *("", "None", "money"),
+        # not fingerprinted, or written as the type of its values
+        *("month_day_nano_interval", "list<item: int64>", "dictionary<string>"),
+        str(pa.dictionary(pa.int8(), pa.string())),
+    ],
+    ids=ascii,
+)
+def test_any_other_spelling_of_a_type_is_refused(name: str) -> None:
+    with pytest.raises(ValueError, match="No supported Arrow type"):
+        type_named(name)
+
+
+@pytest.mark.parametrize(("logical", "arrow"), TYPE_PAIRS, ids=str)
+def test_a_storage_name_leaves_out_the_time_zone_and_the_scale(
+    logical: LogicalType, arrow: pa.DataType
+) -> None:
+    expected = {
+        LogicalType.TIMESTAMP_AWARE: re.sub(r", tz=.*\]", "]", str(arrow)),
+        LogicalType.DECIMAL: re.sub(r"\(.*\)", "", str(arrow)),
+    }.get(logical, str(arrow))
+    dictionary = pa.dictionary(pa.int8(), arrow)
+    assert storage_name(arrow) == expected
+    assert storage_name(dictionary) == f"dictionary<{expected}>"
+    assert (
+        storage_name(pa.run_end_encoded(pa.int32(), dictionary))
+        == f"run_end_encoded<dictionary<{expected}>>"
+    )
+    assert plain_type(pa.run_end_encoded(pa.int32(), dictionary)) == arrow
 
 
 # --- Preparing a table -------------------------------------------------------------------------
