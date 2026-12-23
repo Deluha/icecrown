@@ -19,3 +19,15 @@ class OptionError(IcecrownError):
 
 class BaselineFormatError(IcecrownError):
     """A baseline file cannot be read as the store format describes it."""
+
+
+class SnapshotNameError(IcecrownError):
+    """The name of a snapshot is not valid."""
+
+
+class BaselineExistsError(IcecrownError):
+    """A snapshot already has a baseline."""
+
+
+class BaselineNotFoundError(IcecrownError):
+    """A snapshot has no baseline."""

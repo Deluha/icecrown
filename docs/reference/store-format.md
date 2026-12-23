@@ -1,13 +1,39 @@
 # Store format
 
-Version 1. This page defines the baseline file that `freeze` writes and `verify` reads. A change to
-anything here is a new store-format version; what that means for an existing baseline is in the
+Version 1. This page defines the folder that `freeze` writes and `verify` reads. A change to anything
+here is a new store-format version; what that means for an existing baseline is in the
 [compatibility promise](../compatibility.md#the-two-format-versions).
+
+## Layout
+
+The store is one folder, `.icecrown` in the working directory unless the caller names another:
+
+```text
+.icecrown/
+├── .gitignore
+└── snapshots/
+    └── <name>.json    the baseline of one snapshot
+```
+
+`.gitignore` holds the one line `/frozen/`. Icecrown writes it when it creates the folder and never
+touches it again, so an edited or deleted one stays as it is.
+
+A file is written next to its final place, under a name that starts with a dot, and then moved there. An
+interrupted write therefore leaves the earlier file whole; at worst a file such as
+`.orders.json.1f0c9a7be2d4.tmp` stays behind, which is safe to delete.
+
+### Snapshot names
+
+A name is the same file on every operating system, whether or not the file system distinguishes case:
+
+- 1 to 100 characters from `a-z`, `0-9`, `_`, `-` and `.`;
+- the first is a letter or a digit, and the last is not a dot;
+- the part before the first dot is not a device name of Windows: `con`, `prn`, `aux`, `nul`, `com1` to
+  `com9` or `lpt1` to `lpt9`.
 
 ## Baseline file
 
-One JSON file per snapshot, `.icecrown/snapshots/<name>.json`, meant to be committed. The same data
-and options always give the same bytes:
+One JSON file per snapshot, meant to be committed. The same data and options always give the same bytes:
 
 - UTF-8, with every character written as itself except the ones JSON requires to be escaped: `\"`,
   `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, and `\u001f` with lower-case digits for any other character
@@ -15,6 +41,8 @@ and options always give the same bytes:
 - keys sorted by Unicode code point, two spaces of indent, LF line endings and one at the end of the
   file;
 - no time of capture, no user or machine name, no path, no cell value and no row hash.
+
+A file whose line endings version control turned into CRLF is read all the same.
 
 A table of three orders, whose `order_id` arrived as a float and was declared as `int64`:
 
@@ -69,7 +97,7 @@ A table of three orders, whose `order_id` arrived as a float and was declared as
 | `columns` | One object per column, in table order |
 | `content_fingerprint` | The [content fingerprint](fingerprint-spec.md#fingerprints), 64 lower-case hexadecimal digits |
 | `fingerprint_spec` | The version of the [fingerprint specification](fingerprint-spec.md) the hashes follow |
-| `name` | The name of the snapshot |
+| `name` | The [name](#snapshot-names) of the snapshot, the same as in the name of the file |
 | `options` | The capture options, all of them, defaults included |
 | `row_count` | The number of rows |
 | `schema_fingerprint` | The [schema fingerprint](fingerprint-spec.md#fingerprints), written as the content fingerprint is |
