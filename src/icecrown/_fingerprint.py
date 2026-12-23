@@ -45,12 +45,17 @@ class ColumnFingerprint:
 
 @dataclass(frozen=True, slots=True)
 class Fingerprints:
-    """The fingerprints of a table in lower-case hex, its columns in table order."""
+    """The fingerprints of a table in lower-case hex, its columns in table order.
+
+    `row_hashes` holds the hash of each row, in table order, as `fixed_size_binary[32]`. It is None
+    when they are not kept.
+    """
 
     schema: str
     content: str
     row_count: int
     columns: tuple[ColumnFingerprint, ...]
+    row_hashes: pa.ChunkedArray | None
 
 
 def fingerprint(  # noqa: PLR0913  # the capture options, by keyword
@@ -61,6 +66,7 @@ def fingerprint(  # noqa: PLR0913  # the capture options, by keyword
     column_order: bool,
     nan_is_null: bool,
     column_fingerprints: bool,
+    keep_row_hashes: bool,
 ) -> Fingerprints:
     """Return the fingerprints of a table, in one pass over its data.
 
@@ -71,6 +77,7 @@ def fingerprint(  # noqa: PLR0913  # the capture options, by keyword
         column_order: Whether the order of the columns counts.
         nan_is_null: Whether a NaN is a missing value.
         column_fingerprints: Whether to compute the fingerprint of each column.
+        keep_row_hashes: Whether to return the hash of each row.
 
     Raises:
         UnsupportedDataError: If a value or a column type cannot be encoded.
@@ -80,6 +87,7 @@ def fingerprint(  # noqa: PLR0913  # the capture options, by keyword
     row_sum = 0
     cell_sums = dict.fromkeys(types, 0)
     null_counts = dict.fromkeys(types, 0)
+    kept = []
     for batch in _batches(table):
         cells = {}
         for name, array in zip(types, batch.columns, strict=True):
@@ -93,6 +101,9 @@ def fingerprint(  # noqa: PLR0913  # the capture options, by keyword
             order.update(b"".join(hashes))
         else:
             row_sum += sum(_numbers(hashes))
+        if keep_row_hashes:
+            # An Arrow array takes less than half the memory of the list of bytes.
+            kept.append(pa.array(hashes, pa.binary(_HASH_BYTES)))
 
     rows = table.num_rows.to_bytes(8, "little")
     schema = _schema_fingerprint(types, column_order=column_order)
@@ -103,7 +114,13 @@ def fingerprint(  # noqa: PLR0913  # the capture options, by keyword
         data = _name_and_tag(name, logical) + rows + _sum_bytes(cell_sums[name])
         digest = _blake2b("column")(data).hexdigest() if column_fingerprints else None
         columns.append(ColumnFingerprint(name, logical, null_counts[name] > 0, digest))
-    return Fingerprints(schema.hex(), content.hexdigest(), table.num_rows, tuple(columns))
+    return Fingerprints(
+        schema=schema.hex(),
+        content=content.hexdigest(),
+        row_count=table.num_rows,
+        columns=tuple(columns),
+        row_hashes=pa.chunked_array(kept, pa.binary(_HASH_BYTES)) if keep_row_hashes else None,
+    )
 
 
 def row_hashes(cells: Mapping[str, pa.Array], rows: int) -> list[bytes]:

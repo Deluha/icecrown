@@ -31,3 +31,7 @@ class BaselineExistsError(IcecrownError):
 
 class BaselineNotFoundError(IcecrownError):
     """A snapshot has no baseline."""
+
+
+class FrozenCopyError(IcecrownError):
+    """A frozen copy cannot be written, or cannot be trusted when read."""

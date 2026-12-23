@@ -40,21 +40,24 @@ def baseline_path(directory: Path, name: str) -> Path:
     Raises:
         SnapshotNameError: If the name is not one that the store format allows.
     """
-    if not _is_well_formed(name):
-        msg = (
-            f"The snapshot name {name!r} is not valid. Give 1 to 100 characters from a-z, 0-9, "
-            '"_", "-" and ".", of which the first is a letter or a digit and the last is not a dot.'
-        )
-        raise SnapshotNameError(msg)
-    device = name.partition(".")[0]
-    if device in _DEVICES:
-        msg = (
-            f'The snapshot name {name!r} is not valid: Windows reserves "{device}" for a device, '
-            "with or without an extension. Choose another name."
-        )
-        raise SnapshotNameError(msg)
+    _check_name(name)
     # Not an f-string, which writes a member of a string enumeration as something else.
     return directory / "snapshots" / (name + ".json")
+
+
+def frozen_path(directory: Path, name: str) -> Path:
+    """Return the path of the frozen copy of a snapshot, whether or not the file exists.
+
+    Args:
+        directory: The store folder.
+        name: The name of the snapshot.
+
+    Raises:
+        SnapshotNameError: If the name is not one that the store format allows.
+    """
+    _check_name(name)
+    # As in `baseline_path`, not an f-string.
+    return directory / "frozen" / (name + ".parquet")
 
 
 def refuse_existing(directory: Path, name: str) -> None:
@@ -157,6 +160,22 @@ def atomic_write(path: Path) -> Iterator[BinaryIO]:
         with suppress(OSError):
             temporary.unlink()
         raise
+
+
+def _check_name(name: str) -> None:
+    if not _is_well_formed(name):
+        msg = (
+            f"The snapshot name {name!r} is not valid. Give 1 to 100 characters from a-z, 0-9, "
+            '"_", "-" and ".", of which the first is a letter or a digit and the last is not a dot.'
+        )
+        raise SnapshotNameError(msg)
+    device = name.partition(".")[0]
+    if device in _DEVICES:
+        msg = (
+            f'The snapshot name {name!r} is not valid: Windows reserves "{device}" for a device, '
+            "with or without an extension. Choose another name."
+        )
+        raise SnapshotNameError(msg)
 
 
 def _is_well_formed(name: object) -> bool:

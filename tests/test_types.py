@@ -138,7 +138,8 @@ def test_an_unsupported_type_is_refused_by_name(arrow: pa.DataType) -> None:
 def names_on_the_page() -> set[str]:
     """Return the type names in the published list, without the words that explain them."""
     page = reference.SPEC.with_name("store-format.md").read_text(encoding="utf-8")
-    quoted = re.findall(r"`([^`]+)`", page.split("\n### Type names\n")[1])
+    section = page.split("\n### Type names\n")[1].split("\n## ")[0]
+    quoted = re.findall(r"`([^`]+)`", section)
     return {*quoted} - {"float16", "float32", "float64", "s", "ms", "us", "ns"}
 
 

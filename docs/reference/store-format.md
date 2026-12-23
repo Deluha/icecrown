@@ -11,8 +11,10 @@ The store is one folder, `.icecrown` in the working directory unless the caller 
 ```text
 .icecrown/
 ├── .gitignore
+├── frozen/
+│   └── <name>.parquet    the frozen copy of one snapshot, only on request
 └── snapshots/
-    └── <name>.json    the baseline of one snapshot
+    └── <name>.json       the baseline of one snapshot
 ```
 
 `.gitignore` holds the one line `/frozen/`. Icecrown writes it when it creates the folder and never
@@ -149,3 +151,43 @@ version:
   or `ns`;
 - `decimal32(9, 2)`, `decimal64(18, 2)`, `decimal128(38, 2)` and `decimal256(76, 2)`, with the
   precision and the scale.
+
+## Frozen copy
+
+One Parquet file per snapshot that asked for one. **It holds the data itself**, so `.gitignore` leaves it
+out of version control; to commit a small one, delete the line `/frozen/`. It is replaced with its
+baseline, and deleted when the new baseline has no copy.
+
+The columns are those of the table, in table order, followed by one more:
+
+| Column | Value |
+|---|---|
+| Each column of the table | The values after the conversions of the declared schema and before rounding |
+| `icecrown.row_hash` | The [row hash](fingerprint-spec.md#cells-and-rows), 32 bytes, computed after all the capture options |
+
+A NaN is stored as a NaN, also when it counts as missing. The exceptions are in columns with a declared
+type, where a NaN that counts as missing is stored as a null if the declared type is not a float, or if
+the column holds nothing but NaN and nulls.
+
+A table that already has a column named `icecrown.row_hash` is refused. The rows are in table order. The
+metadata of the table and of its columns is not stored. The bytes of the file depend on the pyarrow
+version that wrote it, unlike those of a baseline.
+
+Parquet does not hold every Arrow type. These are stored as another type with the same logical type, and
+the copy is refused when that type cannot hold every value exactly:
+
+| Arrow type | Stored as |
+|---|---|
+| A dictionary or run-end encoded type, with no type declared | The type of its values, with `large_string` for `string`, `large_binary` for `binary` and `double` for `halffloat` |
+| `string_view`, `binary_view` | `large_string`, `large_binary` |
+| `date64[ms]` | `date32[day]` |
+| `time32[s]` | `time64[us]` |
+| `timestamp[s]`, with or without a time zone | `timestamp[ms]`, with the same time zone |
+| A decimal with a negative scale | `decimal256(76, 0)` |
+
+Two types have no such replacement, and a copy with a column of either is refused:
+`fixed_size_binary[0]`, and a decimal whose scale is larger than its precision.
+
+A copy is checked each time it is read: the content fingerprint of its values, under the options of the
+baseline, must be the one in the baseline, and its row hashes must be those of its rows. A copy left
+behind by a branch switch is therefore reported, unless the two fingerprints are equal.

@@ -24,6 +24,7 @@ from icecrown._soul import CaptureOptions, capture
 from icecrown._store import (
     atomic_write,
     baseline_path,
+    frozen_path,
     read_baseline,
     refuse_existing,
     write_baseline,
@@ -34,7 +35,7 @@ SOUL = capture(
     "orders",
     CaptureOptions(),
     column_fingerprints=True,
-)
+).soul
 OTHER = replace(SOUL, row_count=3)
 
 
@@ -59,8 +60,9 @@ def tree(folder: Path) -> list[str]:
         *("con-1", "console", "com0", "com10", "lpt", "a.con"),
     ],
 )
-def test_a_valid_name_is_a_file_in_snapshots(store: Path, name: str) -> None:
+def test_a_valid_name_is_a_file_in_snapshots_and_in_frozen(store: Path, name: str) -> None:
     assert baseline_path(store, name) == store / "snapshots" / f"{name}.json"
+    assert frozen_path(store, name) == store / "frozen" / f"{name}.parquet"
 
 
 @pytest.mark.parametrize(
@@ -113,9 +115,12 @@ def test_a_member_of_a_string_enumeration_is_its_value(store: Path) -> None:
         ORDERS = "orders"
 
     assert baseline_path(store, Name.ORDERS) == baseline_path(store, "orders")
+    assert frozen_path(store, Name.ORDERS) == frozen_path(store, "orders")
 
 
 def test_every_function_checks_the_name(store: Path) -> None:
+    with pytest.raises(SnapshotNameError):
+        frozen_path(store, "../orders")
     with pytest.raises(SnapshotNameError):
         refuse_existing(store, "../orders")
     with pytest.raises(SnapshotNameError):

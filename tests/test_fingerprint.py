@@ -37,6 +37,7 @@ def run(
     column_order: bool = False,
     nan_is_null: bool = True,
     column_fingerprints: bool = True,
+    keep_row_hashes: bool = False,
 ) -> Fingerprints:
     """Fingerprint a table with the default options but for those given."""
     return fingerprint(
@@ -46,6 +47,7 @@ def run(
         column_order=column_order,
         nan_is_null=nan_is_null,
         column_fingerprints=column_fingerprints,
+        keep_row_hashes=keep_row_hashes,
     )
 
 
@@ -163,6 +165,7 @@ def expected(
             )
             for name, logical, values in columns
         ),
+        None,
     )
 
 
@@ -215,6 +218,43 @@ def test_a_table_larger_than_a_batch(row_order: bool) -> None:
     result = run(aligned, row_order=row_order)
     assert result == expected(columns, rows, row_order=row_order, column_order=False)
     assert run(uneven, row_order=row_order) == result
+
+
+@given(samples(), st.booleans(), st.booleans(), st.integers(0, 15) | st.none())
+def test_the_row_hashes_are_those_of_the_reference(
+    sample: Sample, row_order: bool, nan_is_null: bool, places: int | None
+) -> None:
+    rounding = {} if places is None else {sample.table.column_names[0]: places}
+    result = run(
+        sample.table,
+        rounding=rounding,
+        row_order=row_order,
+        nan_is_null=nan_is_null,
+        keep_row_hashes=True,
+    )
+    columns = sample.columns(rounding, nan_is_null=nan_is_null)
+    rows = sample.table.num_rows
+    assert result.row_hashes is not None
+    assert result.row_hashes.type == pa.binary(32)
+    assert result.row_hashes.to_pylist() == reference.row_hashes(columns, rows)
+    without = expected(columns, rows, row_order=row_order, column_order=False)
+    assert replace(result, row_hashes=None) == without
+
+
+def test_the_row_hashes_of_more_than_one_batch_are_in_table_order() -> None:
+    rows = 140_000
+    result = run(pa.table({"id": pa.array(range(rows))}), keep_row_hashes=True)
+    columns = [("id", LogicalType.INTEGER, range(rows))]
+    assert result.row_hashes is not None
+    assert result.row_hashes.to_pylist() == reference.row_hashes(columns, rows)
+
+
+@pytest.mark.parametrize("rows", [0, 2, 70_000])
+def test_a_table_without_columns_has_a_hash_for_each_row(rows: int) -> None:
+    result = run(pa.table({"a": pa.nulls(rows)}).select([]), keep_row_hashes=True)
+    assert result.row_hashes is not None
+    assert result.row_hashes.type == pa.binary(32)
+    assert result.row_hashes.to_pylist() == [reference.digest("row", b"")] * rows
 
 
 def test_only_the_named_column_is_rounded() -> None:

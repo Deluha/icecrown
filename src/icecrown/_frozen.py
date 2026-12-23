@@ -1,0 +1,168 @@
+"""The frozen copy: the values of a snapshot in a Parquet file, checked each time it is read.
+
+The file is the published one, `docs/reference/store-format.md`.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pyarrow as pa  # type: ignore[import-untyped]  # pyarrow ships no type information
+import pyarrow.parquet as pq  # type: ignore[import-untyped]  # pyarrow ships no type information
+
+from icecrown._errors import DeclaredSchemaError, FrozenCopyError, UnsupportedDataError
+from icecrown._soul import capture
+from icecrown._store import atomic_write, frozen_path
+from icecrown._types import convert
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from icecrown._soul import Capture, Soul
+
+_ROW_HASH = "icecrown.row_hash"
+
+# Parquet has no such type, or pyarrow writes values out of the range of the file's type wrongly.
+_STORED_TYPES = {
+    pa.string_view(): pa.large_string(),
+    pa.binary_view(): pa.large_binary(),
+    pa.date64(): pa.date32(),
+    pa.time32("s"): pa.time64("us"),
+}
+
+
+def write_copy(directory: Path, captured: Capture) -> None:
+    """Write the frozen copy of a snapshot, in place of any that is there.
+
+    Args:
+        directory: The store folder, which is created if needed.
+        captured: A capture that kept its row hashes. Its soul names the copy.
+
+    Raises:
+        SnapshotNameError: If the name of the soul is not one that the store format allows.
+        FrozenCopyError: If a column has the name of the column of row hashes, or cannot be stored
+            in Parquet exactly.
+    """
+    path = frozen_path(directory, captured.soul.name)
+    names = captured.values.column_names
+    if _ROW_HASH in names:
+        msg = (
+            f'The table has a column named "{_ROW_HASH}", which is the name that a frozen copy '
+            "gives to its row hashes. Rename the column, or freeze without a copy."
+        )
+        raise FrozenCopyError(msg)
+    columns = [
+        _storable(name, column) for name, column in zip(names, captured.values.columns, strict=True)
+    ]
+    # From columns and names only: metadata is not stored, and that of an extension type would make
+    # another pyarrow read the column as one.
+    table = pa.table([*columns, captured.row_hashes], names=[*names, _ROW_HASH])
+    with atomic_write(path) as file:
+        pq.write_table(table, file)
+
+
+def read_copy(directory: Path, soul: Soul) -> pa.Table:
+    """Return the values of the frozen copy of a snapshot, without their row hashes.
+
+    Args:
+        directory: The store folder.
+        soul: The baseline of the snapshot, which the copy has to match.
+
+    Raises:
+        SnapshotNameError: If the name of the soul is not one that the store format allows.
+        FrozenCopyError: If there is no copy, if it cannot be read, or if it is not the copy of
+            this baseline.
+    """
+    path = frozen_path(directory, soul.name)
+    try:
+        with path.open("rb") as file:
+            # Not pq.read_table, and no threads: both start thread pools of pyarrow that made the
+            # interpreter hang or abort at exit (seen on pyarrow 18.0.0 and 26.0.1).
+            table = pq.ParquetFile(file).read(use_threads=False)
+    except FileNotFoundError as err:
+        msg = (
+            f'No frozen copy for snapshot "{soul.name}": there is no file {path}. Freeze the '
+            "snapshot again with a copy."
+        )
+        raise FrozenCopyError(msg) from err
+    except (pa.ArrowException, OSError, UnicodeDecodeError) as err:
+        # The last comes from a damaged column name.
+        msg = (
+            f"{path}: The frozen copy cannot be read as a Parquet file. The usual cause is a file "
+            "that was cut off or changed. Restore the file, or freeze the snapshot again with a "
+            "copy."
+        )
+        raise FrozenCopyError(msg) from err
+
+    names = [column.name for column in soul.columns]
+    if table.column_names != [*names, _ROW_HASH]:
+        raise _mismatch(path, f'its columns are not those of the baseline and "{_ROW_HASH}"')
+    try:
+        captured = capture(
+            table.select(names),
+            soul.name,
+            soul.options,
+            column_fingerprints=False,
+            keep_row_hashes=True,
+        )
+    except (UnsupportedDataError, DeclaredSchemaError, UnicodeDecodeError) as err:
+        # The last comes from a damaged time zone, which pyarrow decodes only when asked for it.
+        problem = "its values cannot be captured with the options of the baseline"
+        raise _mismatch(path, problem) from err
+    if captured.soul.content_fingerprint != soul.content_fingerprint:
+        raise _mismatch(path, "its values have another content fingerprint")
+    if not table.column(_ROW_HASH).equals(captured.row_hashes):
+        raise _mismatch(path, "its row hashes are not those of its rows")
+    return captured.values
+
+
+def delete_copy(directory: Path, name: str) -> None:
+    """Delete the frozen copy of a snapshot, if there is one.
+
+    Args:
+        directory: The store folder.
+        name: The name of the snapshot.
+
+    Raises:
+        SnapshotNameError: If the name is not one that the store format allows.
+    """
+    frozen_path(directory, name).unlink(missing_ok=True)
+
+
+def _storable(name: str, column: pa.ChunkedArray) -> pa.ChunkedArray:
+    """Return a column as the type that the copy stores it as, with every value exact."""
+    arrow = column.type
+    if arrow == pa.binary(0) or (pa.types.is_decimal(arrow) and arrow.scale > arrow.precision):
+        msg = (
+            f'Column "{name}" has the type {arrow}, which Parquet cannot hold. Freeze without a '
+            "copy, or convert the column first."
+        )
+        raise FrozenCopyError(msg)
+    stored = _stored_type(arrow)
+    if stored == arrow:
+        return column
+    try:
+        return convert(name, column, stored, nan_is_null=False)
+    except DeclaredSchemaError:
+        msg = (
+            f'Column "{name}" has the type {arrow}, which a frozen copy stores as {stored}, and '
+            "that type cannot hold every value exactly. Freeze without a copy, or convert the "
+            "column first."
+        )
+        # The original speaks of a declared type, and nothing was declared.
+        raise FrozenCopyError(msg) from None
+
+
+def _stored_type(arrow: pa.DataType) -> pa.DataType:
+    if pa.types.is_timestamp(arrow) and arrow.unit == "s":
+        return pa.timestamp("ms", arrow.tz)
+    if pa.types.is_decimal(arrow) and arrow.scale < 0:
+        return pa.decimal256(76, 0)
+    return _STORED_TYPES.get(arrow, arrow)
+
+
+def _mismatch(path: Path, problem: str) -> FrozenCopyError:
+    return FrozenCopyError(
+        f"{path}: The frozen copy does not belong to the baseline: {problem}. The usual cause is "
+        "a copy left behind by a branch switch, or changed. Freeze the snapshot again with a copy."
+    )

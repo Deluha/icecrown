@@ -52,7 +52,7 @@ def take(
 ) -> Soul:
     """Capture a table under the name of the published example."""
     options = options or CaptureOptions()
-    return capture(table, "orders", options, column_fingerprints=column_fingerprints)
+    return capture(table, "orders", options, column_fingerprints=column_fingerprints).soul
 
 
 SOUL = take(ORDERS, CaptureOptions(schema={"order_id": pa.int64()}, rounding={"amount": 2}))
@@ -266,6 +266,42 @@ def test_a_column_that_does_not_fit_its_declared_type_is_refused() -> None:
     with pytest.raises(DeclaredSchemaError, match='"order_id"') as caught:
         take(ORDERS, CaptureOptions(schema={"order_id": pa.int8()}))
     assert "100" not in str(caught.value)
+
+
+def test_the_values_are_those_hashed_before_rounding() -> None:
+    table = pa.table(
+        {
+            "price": [1.234, NAN, None],
+            "id": pa.array([1.0, 2.0, None]),
+            "status": pa.array(["new", "paid", "new"]).dictionary_encode(),
+        }
+    )
+    options = CaptureOptions(schema={"id": pa.int8()}, rounding={"price": 1})
+    values = capture(table, "orders", options, column_fingerprints=False).values
+    assert values.schema.types == [pa.float64(), pa.int8(), pa.large_string()]
+    # As text, because a NaN is not equal to itself.
+    assert str(values["price"].to_pylist()) == "[1.234, nan, None]"
+    assert values["id"].to_pylist() == [1, 2, None]
+    assert values["status"].to_pylist() == ["new", "paid", "new"]
+
+
+def test_the_row_hashes_are_kept_only_when_asked() -> None:
+    without = capture(ORDERS, "orders", SOUL.options, column_fingerprints=True)
+    kept = capture(ORDERS, "orders", SOUL.options, column_fingerprints=True, keep_row_hashes=True)
+    assert without.row_hashes is None
+    assert kept.soul == without.soul == SOUL
+    assert kept.row_hashes is not None
+    hashes = kept.row_hashes.to_pylist()
+    assert len(hashes) == 3
+    reverse = capture(
+        ORDERS.take([2, 1, 0]),
+        "orders",
+        SOUL.options,
+        column_fingerprints=False,
+        keep_row_hashes=True,
+    )
+    assert reverse.row_hashes is not None
+    assert reverse.row_hashes.to_pylist() == hashes[::-1]
 
 
 # --- Reading back -------------------------------------------------------------------------------

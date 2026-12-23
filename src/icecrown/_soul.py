@@ -188,10 +188,32 @@ class Soul:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class Capture:
+    """What a capture gives: the soul of a table, and the data that a frozen copy is made of.
+
+    Attributes:
+        soul: The soul of the table.
+        values: The table that was hashed, before rounding: decoded, and converted to the declared
+            types.
+        row_hashes: The hash of each row, in table order, as `fixed_size_binary[32]`, or None when
+            they are not kept.
+    """
+
+    soul: Soul
+    values: pa.Table
+    row_hashes: pa.ChunkedArray | None
+
+
 def capture(
-    table: pa.Table, name: str, options: CaptureOptions, *, column_fingerprints: bool
-) -> Soul:
-    """Return the soul of a table.
+    table: pa.Table,
+    name: str,
+    options: CaptureOptions,
+    *,
+    column_fingerprints: bool,
+    keep_row_hashes: bool = False,
+) -> Capture:
+    """Capture the soul of a table.
 
     A column that the declared schema names and the table lacks is ignored.
 
@@ -200,6 +222,7 @@ def capture(
         name: The name of the snapshot.
         options: The capture options.
         column_fingerprints: Whether to compute the fingerprint of each column.
+        keep_row_hashes: Whether to return the hash of each row.
 
     Raises:
         UnsupportedDataError: If a column name is duplicated, or a column's type or a value cannot
@@ -224,6 +247,7 @@ def capture(
         column_order=options.column_order,
         nan_is_null=options.nan_is_null,
         column_fingerprints=column_fingerprints,
+        keep_row_hashes=keep_row_hashes,
     )
     columns = []
     # The table is still as it arrived: `prepare` and `set_column` return new ones.
@@ -240,7 +264,7 @@ def capture(
                 time_zone=plain.tz if pa.types.is_timestamp(plain) else None,
             )
         )
-    return Soul(
+    soul = Soul(
         name=name,
         options=options,
         columns=tuple(columns),
@@ -248,6 +272,7 @@ def capture(
         schema_fingerprint=result.schema,
         content_fingerprint=result.content,
     )
+    return Capture(soul, prepared, result.row_hashes)
 
 
 def _is_places(value: object) -> TypeGuard[int]:
