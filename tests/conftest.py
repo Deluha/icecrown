@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from types import ModuleType
 
-# In importlib mode pytest leaves sys.path alone, and the test modules share `reference.py`.
+# In importlib mode pytest leaves sys.path alone, and the test modules import from each other.
 sys.path.append(str(Path(__file__).parent))
 
 settings.register_profile("dev", max_examples=100)

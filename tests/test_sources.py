@@ -12,9 +12,12 @@ import numpy as np
 import pandas as pd  # type: ignore[import-untyped]  # the stubs of pandas are not a dependency
 import pyarrow as pa  # type: ignore[import-untyped]  # pyarrow ships no type information
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from icecrown import OptionError, UnsupportedDataError, freeze, verify
 from icecrown._sources import read_table
+from icecrown._types import LogicalType
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -237,6 +240,38 @@ def test_data_that_pandas_has_no_type_for_needs_a_schema(tmp_path: Path) -> None
     assert verify(typed, "plain", directory=tmp_path / "store")
 
 
+@pytest.mark.parametrize(
+    ("arrow", "values", "arrives_as"),
+    [
+        (pa.int64(), [1, None], "float"),
+        *(
+            (arrow, values, "null")
+            for arrow in (pa.date32(), pa.time64("us"), pa.decimal128(5, 2), pa.binary())
+            for values in ([], [None, None])
+        ),
+    ],
+    ids=str,
+)
+def test_without_a_schema_numpy_loses_the_type(
+    tmp_path: Path, arrow: pa.DataType, values: list[Any], arrives_as: str
+) -> None:
+    table = pa.table({"x": pa.array(values, arrow)})
+    freeze(table, "plain", directory=tmp_path / "store")
+    result = verify(table.to_pandas(), "plain", directory=tmp_path / "store")
+    assert not result
+    assert result.retyped_columns == ("x",)
+    assert result.actual.columns[0].type == arrives_as
+
+
+@pytest.mark.parametrize("values", [[1, None], [], [None, None]], ids=str)
+def test_without_a_schema_nullable_integers_keep_their_type(
+    tmp_path: Path, values: list[Any]
+) -> None:
+    freeze(pa.table({"x": pa.array(values, pa.int64())}), "plain", directory=tmp_path / "store")
+    frame = pd.DataFrame({"x": pd.Series(values, dtype="Int64")})
+    assert verify(frame, "plain", directory=tmp_path / "store")
+
+
 def test_pandas_objects_without_nanoseconds_are_kept() -> None:
     assert read([pd.Timestamp(NAIVE)]).to_pylist() == [NAIVE]
     assert read([pd.Timedelta(5, "us")]).to_pylist() == [dt.timedelta(microseconds=5)]
@@ -267,6 +302,73 @@ def test_a_categorical_without_categories_keeps_their_type(chunks: list[list[str
     words = pd.arrays.ArrowExtensionArray(pa.chunked_array(chunks, pa.string()))
     values = pd.Categorical.from_codes([], categories=pd.Index(words))
     assert read(values, values.dtype).type.value_type == pa.string()
+
+
+# --- The same data from every source ------------------------------------------------------------
+
+# pandas 2 counts nanoseconds in 64 bits, which reach 292 years to either side of 1970.
+FIRST, LAST = dt.datetime(1700, 1, 1), dt.datetime(2200, 1, 1)  # noqa: DTZ001  # naive is the case
+LONGEST = dt.timedelta(days=100_000)
+# Integers that a float does not hold, or that a type of 64 bits only just holds.
+LARGE = [-(2**63), -(2**53) - 1, 2**53 + 1, 2**63 - 1]
+# Of each logical type: the Arrow type, the nullable type of pandas if it has its own, and values.
+# Not of `null`: a column declared as null has no values that a source could store differently.
+KINDS: dict[LogicalType, tuple[pa.DataType, str | None, st.SearchStrategy[Any]]] = {
+    LogicalType.INTEGER: (
+        pa.int64(),
+        "Int64",
+        st.integers(-(2**63), 2**63 - 1) | st.sampled_from(LARGE),
+    ),
+    LogicalType.FLOAT: (pa.float64(), "Float64", st.floats()),
+    LogicalType.BOOLEAN: (pa.bool_(), "boolean", st.booleans()),
+    LogicalType.STRING: (pa.string(), "string", st.text(max_size=3)),
+    LogicalType.BINARY: (pa.binary(), None, st.binary(max_size=3)),
+    LogicalType.DATE: (pa.date32(), None, st.dates()),
+    LogicalType.TIME: (pa.time64("us"), None, st.times()),
+    LogicalType.TIMESTAMP: (pa.timestamp("us"), None, st.datetimes(FIRST, LAST)),
+    LogicalType.TIMESTAMP_AWARE: (
+        pa.timestamp("us", "UTC"),
+        None,
+        st.datetimes(FIRST, LAST, timezones=st.just(dt.UTC)),
+    ),
+    LogicalType.DURATION: (pa.duration("us"), None, st.timedeltas(-LONGEST, LONGEST)),
+    LogicalType.DECIMAL: (pa.decimal128(12, 2), None, st.decimals(-(10**9), 10**9, places=2)),
+}
+
+
+@st.composite
+def columns(draw: st.DrawFn) -> dict[LogicalType, list[Any]]:
+    """Draw a column of each type: whole, with missing values, or with nothing else."""
+    rows = draw(st.integers(0, 5))
+    drawn = {}
+    for logical, (_, _, value) in KINDS.items():
+        # NumPy has no missing integer, so pandas makes the column one of floats, which hold every
+        # integer only up to 2^53. Beyond it pandas has changed the values before we see them.
+        exact = st.integers(-(2**53), 2**53) if logical is LogicalType.INTEGER else value
+        cell = draw(st.sampled_from([value, st.none() | exact, st.none()]))
+        drawn[logical] = draw(st.lists(cell, min_size=rows, max_size=rows))
+    return drawn
+
+
+@given(drawn=columns())
+def test_with_a_schema_every_source_has_the_same_fingerprints(
+    tmp_path_factory: pytest.TempPathFactory, drawn: dict[LogicalType, list[Any]]
+) -> None:
+    arrow, numpy, nullable = {}, {}, {}
+    for logical, values in drawn.items():
+        arrow_type, dtype, _ = KINDS[logical]
+        arrow[logical.value] = pa.array(values, arrow_type)
+        # pandas picks the type: NumPy's, or its own for aware timestamps and, from pandas 3 on, for
+        # strings (`str`, backed by Arrow where pyarrow is installed), or else object.
+        numpy[logical.value] = pd.Series(values)
+        nullable[logical.value] = pd.Series(values, dtype=dtype or pd.ArrowDtype(arrow_type))
+    table = pa.table(arrow)
+    store = tmp_path_factory.mktemp("store")
+    freeze(table, "orders", schema=table.schema, directory=store)
+    for series in (numpy, nullable):
+        result = verify(pd.DataFrame(series), "orders", directory=store)
+        assert result.matches, str(result)
+        assert result.changed_columns == ()
 
 
 # --- Refused values -----------------------------------------------------------------------------

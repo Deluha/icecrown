@@ -10,6 +10,8 @@ Every test lives here (hard rule R4). The rules for writing them are in
 | `tests/test_<module>.py` | The package, one file per module it covers |
 | `tests/tools/` | The checkers, the verify command, the release-notes tool and the Claude Code hooks |
 | `tests/reference.py` | A second implementation of the fingerprint specification, which the tests compare the package with |
+| `tests/strategies.py` | The Hypothesis strategies that more than one test module uses |
+| `tests/test_golden.py`, `tests/golden/snapshots/` | Committed baselines that every platform, Python and pyarrow has to reproduce, byte for byte |
 | `tests/conftest.py` | Shared configuration: the Hypothesis profiles, and the fixtures of the hook tests |
 
 ## Running

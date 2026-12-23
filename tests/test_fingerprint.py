@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from decimal import Decimal
-from itertools import pairwise
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 import pyarrow as pa  # type: ignore[import-untyped]  # pyarrow ships no type information
 import pytest
@@ -15,10 +14,13 @@ from hypothesis import strategies as st
 import reference
 from icecrown._canon import encode
 from icecrown._fingerprint import ColumnFingerprint, Fingerprints, fingerprint, row_hashes
-from icecrown._types import LogicalType, logical_type
+from icecrown._types import LogicalType
+from strategies import chunked, samples
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    from strategies import Sample
 
 NAN = float("nan")
 PUBLISHED = dict(reference.published("A table"))
@@ -92,63 +94,6 @@ def test_the_columns_are_described_in_table_order() -> None:
 
 
 # --- Against the reference ----------------------------------------------------------------------
-
-# Few values of each type, so that repeated cells and repeated rows are common. The counts stored
-# for the temporal types are the numbers that the reference takes for their values.
-VALUES: dict[pa.DataType, list[object]] = {
-    pa.int64(): [0, 1, -1, 2**63 - 1],
-    pa.uint64(): [0, 1, 2**64 - 1],
-    pa.float64(): [0.0, -0.0, 2.675, 1e300, float("inf"), NAN],
-    pa.bool_(): [True, False],
-    pa.string(): ["", "a", "\u00e9", "a" * 300],
-    pa.large_binary(): [b"", b"\x00", b"a"],
-    pa.date32(): [0, -1, 20_000],
-    pa.timestamp("ns"): [0, -1, 1_700_000_000_123_456_789],
-    pa.duration("ns"): [0, -1, 10**9],
-    pa.decimal128(5, 2): [Decimal("0.00"), Decimal("1.10"), Decimal(-100)],
-    pa.null(): [None],
-}
-
-
-class Sample(NamedTuple):
-    table: pa.Table
-    values: dict[str, list[object]]
-
-    def columns(self, rounding: dict[str, int], *, nan_is_null: bool) -> list[reference.Column]:
-        """Return the columns as the reference takes them, rounded and with the NaNs missing."""
-
-        def settled(name: str, value: object) -> object:
-            if not isinstance(value, float):
-                return value
-            if nan_is_null and value != value:  # noqa: PLR0124  # only a NaN is not itself
-                return None
-            return reference.rounded(value, rounding[name]) if name in rounding else value
-
-        return [
-            (name, logical_type(name, self.table[name].type), [settled(name, v) for v in values])
-            for name, values in self.values.items()
-        ]
-
-
-def chunked(values: Sequence[object], arrow: pa.DataType, cuts: Sequence[int]) -> pa.ChunkedArray:
-    """Build a column of chunks that end at the cuts, each one a slice with its own offset."""
-    whole = pa.array(values, arrow)
-    bounds = [0, *sorted(cuts), len(values)]
-    return pa.chunked_array([whole[start:end] for start, end in pairwise(bounds)], arrow)
-
-
-@st.composite
-def samples(draw: st.DrawFn) -> Sample:
-    rows = draw(st.integers(0, 8))
-    names = draw(st.lists(st.text(max_size=3), unique=True, min_size=1, max_size=5))
-    columns, values = {}, {}
-    for name in names:
-        arrow = draw(st.sampled_from(list(VALUES)))
-        value = st.none() | st.sampled_from(VALUES[arrow])
-        values[name] = draw(st.lists(value, min_size=rows, max_size=rows))
-        cuts = draw(st.lists(st.integers(0, rows), max_size=3))
-        columns[name] = chunked(values[name], arrow, cuts)
-    return Sample(pa.table(columns), values)
 
 
 def expected(
@@ -265,6 +210,58 @@ def test_only_the_named_column_is_rounded() -> None:
 
 
 # --- What a change does -------------------------------------------------------------------------
+
+
+@given(samples(), st.booleans(), st.data())
+def test_no_order_of_the_rows_changes_a_fingerprint(
+    sample: Sample, nan_is_null: bool, data: st.DataObject
+) -> None:
+    rows = data.draw(st.permutations(range(sample.table.num_rows)))
+    moved = sample.table.take(pa.array(rows, pa.int64()))
+    assert run(moved, nan_is_null=nan_is_null) == run(sample.table, nan_is_null=nan_is_null)
+
+
+with_rows = samples().filter(lambda sample: sample.table.num_rows > 0)
+
+
+@given(with_rows, st.booleans(), st.booleans(), st.data())
+def test_repeating_any_row_changes_every_fingerprint_but_that_of_the_schema(
+    sample: Sample, row_order: bool, nan_is_null: bool, data: st.DataObject
+) -> None:
+    rows = range(sample.table.num_rows)
+    repeated = sample.table.take([*rows, data.draw(st.sampled_from(rows))])
+    before, after = (
+        run(table, row_order=row_order, nan_is_null=nan_is_null)
+        for table in (sample.table, repeated)
+    )
+    assert after.schema == before.schema
+    assert after.content != before.content
+    for was, now in zip(before.columns, after.columns, strict=True):
+        assert now.fingerprint != was.fingerprint
+
+
+@given(with_rows, st.booleans(), st.booleans(), st.data())
+def test_which_row_is_repeated_counts_unless_the_rows_are_equal(
+    sample: Sample, row_order: bool, nan_is_null: bool, data: st.DataObject
+) -> None:
+    def equal(one: list[int], other: list[int]) -> list[bool]:
+        """Compare the content and each column of two selections of rows."""
+        first, second = (
+            run(sample.table.take(rows), row_order=row_order, nan_is_null=nan_is_null)
+            for rows in (one, other)
+        )
+        columns = zip(first.columns, second.columns, strict=True)
+        return [
+            first.content == second.content,
+            *(a.fingerprint == b.fingerprint for a, b in columns),
+        ]
+
+    rows = range(sample.table.num_rows)
+    i, j = (data.draw(st.sampled_from(rows)) for _ in range(2))
+    # Added twice, because a combination by XOR and one that drops duplicates both lose the pair,
+    # and the row count, the same on both sides, does not make up for it.
+    assert equal([*rows, i, i], [*rows, j, j]) == equal([i], [j])
+
 
 TABLE = pa.table(
     {

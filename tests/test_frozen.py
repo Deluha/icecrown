@@ -12,6 +12,7 @@ import pyarrow as pa  # type: ignore[import-untyped]  # pyarrow ships no type in
 import pyarrow.compute as pc  # type: ignore[import-untyped]  # pyarrow ships no type information
 import pyarrow.parquet as pq  # type: ignore[import-untyped]  # pyarrow ships no type information
 import pytest
+from hypothesis import given
 
 import reference
 from icecrown._errors import FrozenCopyError, SnapshotNameError
@@ -19,12 +20,15 @@ from icecrown._frozen import delete_copy, read_copy, write_copy
 from icecrown._soul import Capture, CaptureOptions, capture
 from icecrown._store import frozen_path
 from icecrown._types import LogicalType, logical_type
+from strategies import samples
 from test_store import tree
 from test_types import TYPE_PAIRS, make, sample
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    from strategies import Sample
 
 NAN = float("nan")
 DAY = 86_400_000
@@ -259,6 +263,14 @@ def test_a_table_larger_than_a_batch_is_stored(store: Path) -> None:
     bounds = [0, 1, 65_537, 100_000, rows]
     table = pa.concat_tables([whole[start:end] for start, end in pairwise(bounds)])
     assert round_trip(store, table)["id"].to_pylist() == list(range(rows))
+
+
+@given(one=samples())
+def test_any_table_comes_back_with_its_fingerprint(
+    tmp_path_factory: pytest.TempPathFactory, one: Sample
+) -> None:
+    # Not the fixture `store`, which all the examples would share.
+    round_trip(tmp_path_factory.mktemp("store"), one.table)
 
 
 def test_no_metadata_is_stored(store: Path) -> None:

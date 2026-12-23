@@ -315,6 +315,7 @@ def test_every_nan_is_one_value(counts: list[int], stored: pa.DataType, arrow: p
 ROUNDED = [
     *(0.5, 1.5, 2.5, -0.5, -0.4, 0.49999999999999994, 2.675, 1.005, 123456789.125, 5e-324),
     *(4503599627370497.5, 9007199254740993.0, 1e22, 1e293, 1e300, 1.7e308, 0.0, -0.0, INF, NAN),
+    0.09999999999999999,  # pc.round to 2 places leaves it, the specification gives 0.1
 ]
 
 

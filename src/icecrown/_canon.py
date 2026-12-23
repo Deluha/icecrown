@@ -38,7 +38,8 @@ def settle(array: pa.Array, *, places: int | None, nan_is_null: bool) -> pa.Arra
         return array
     values = array.cast(pa.float64())
     if places is not None:
-        # Not pc.round with a number of places: it rounds 2.675 to 2.67, the specification to 2.68.
+        # Not pc.round with a number of places: at 2 it leaves 0.09999999999999999 as it is, where
+        # the specification gives 0.1.
         power = 10.0**places
         product = pc.multiply(values, power)
         rounded = pc.divide(pc.round(product, 0, "half_to_even"), power)
