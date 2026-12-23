@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from decimal import Decimal
 from itertools import pairwise
 from typing import TYPE_CHECKING, NamedTuple
@@ -46,7 +47,7 @@ class Sample(NamedTuple):
         def settled(name: str, value: object) -> object:
             if not isinstance(value, float):
                 return value
-            if nan_is_null and value != value:  # noqa: PLR0124  # only a NaN is not itself
+            if nan_is_null and math.isnan(value):
                 return None
             return reference.rounded(value, rounding[name]) if name in rounding else value
 

@@ -386,7 +386,7 @@ class _Node(NamedTuple):
         try:
             return type_named(name)
         except ValueError:
-            self.refuse(f"is {name!r}, which is not a type name or needs a newer pyarrow")
+            return self.refuse(f"is {name!r}, which is not a type name or needs a newer pyarrow")
 
     def children(self) -> dict[str, _Node]:
         prefix = f"{self.place}." if self.place else ""

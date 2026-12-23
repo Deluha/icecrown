@@ -417,7 +417,10 @@ def replaced(name: str, values: object) -> Callable[[pa.Table], pa.Table]:
 
 
 def rehashed(change: Callable[[pa.ChunkedArray], object]) -> Callable[[pa.Table], pa.Table]:
-    return lambda table: replaced(ROW_HASH, change(table[ROW_HASH]))(table)
+    def with_changed_hashes(table: pa.Table) -> pa.Table:
+        return replaced(ROW_HASH, change(table[ROW_HASH]))(table)
+
+    return with_changed_hashes
 
 
 COLUMNS = "its columns are not those of the baseline"

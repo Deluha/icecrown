@@ -40,26 +40,25 @@ def name_bytes(name: str) -> bytes:
 
 
 def value_bytes(logical: LogicalType, value: object) -> bytes:
-    match value:
-        case bytes():
-            content = value
-        case str():
-            content = value.encode()
-        case bool():
-            content = bytes([value])
-        case Decimal():
-            content = decimal_bytes(value)
-        case float():
-            nan = bytes.fromhex("000000000000f87f")
-            content = nan if math.isnan(value) else struct.pack("<d", value + 0.0)
-        case int() if logical is LogicalType.INTEGER:
-            content = value.to_bytes(8 if value < 2**63 else 9, "little", signed=True)
-        case int() if logical in {LogicalType.DATE, LogicalType.TIME}:
-            content = struct.pack("<q", value)
-        case int():
-            content = struct.pack("<qI", *divmod(value, 10**9))
-        case _:
-            raise AssertionError(value)
+    if isinstance(value, bytes):
+        content = value
+    elif isinstance(value, str):
+        content = value.encode()
+    elif isinstance(value, bool):
+        content = bytes([value])
+    elif isinstance(value, Decimal):
+        content = decimal_bytes(value)
+    elif isinstance(value, float):
+        nan = bytes.fromhex("000000000000f87f")
+        content = nan if math.isnan(value) else struct.pack("<d", value + 0.0)
+    elif isinstance(value, int) and logical is LogicalType.INTEGER:
+        content = value.to_bytes(8 if value < 2**63 else 9, "little", signed=True)
+    elif isinstance(value, int) and logical in {LogicalType.DATE, LogicalType.TIME}:
+        content = struct.pack("<q", value)
+    elif isinstance(value, int):
+        content = struct.pack("<qI", *divmod(value, 10**9))
+    else:
+        raise AssertionError(value)
     return content
 
 
