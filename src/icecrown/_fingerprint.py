@@ -1,4 +1,4 @@
-"""Row hashes, and the content and column fingerprints built from them.
+"""The fingerprints of a table: of its schema, its content and each column.
 
 The hashes are those of the published specification, `docs/reference/fingerprint-spec.md`. Python
 code runs once per hash here and nowhere else, so the speed of a capture is decided in `_digests`.
@@ -6,6 +6,7 @@ code runs once per hash here and nowhere else, so the speed of a capture is deci
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import partial
 from hashlib import blake2b
 from itertools import pairwise
@@ -21,40 +22,69 @@ from icecrown._versions import FINGERPRINT_SPEC_VERSION
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
+    from icecrown._types import LogicalType
+
 _BATCH_ROWS = 65_536
 _HASH_BYTES = 32
 _MODULUS = 2**256
 
 
+@dataclass(frozen=True, slots=True)
+class ColumnFingerprint:
+    """What a capture records about one column.
+
+    `has_nulls` says whether a value is missing as it was hashed, so a NaN that counts as missing is
+    included. `fingerprint` is None when the column fingerprints are off.
+    """
+
+    name: str
+    logical_type: LogicalType
+    has_nulls: bool
+    fingerprint: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Fingerprints:
+    """The fingerprints of a table in lower-case hex, its columns in table order."""
+
+    schema: str
+    content: str
+    row_count: int
+    columns: tuple[ColumnFingerprint, ...]
+
+
 def fingerprint(  # noqa: PLR0913  # the capture options, by keyword
     table: pa.Table,
-    schema: bytes,
     *,
     rounding: Mapping[str, int],
     row_order: bool,
+    column_order: bool,
     nan_is_null: bool,
     column_fingerprints: bool,
-) -> tuple[bytes, dict[str, bytes]]:
-    """Return the content fingerprint of a table and the fingerprint of each column.
+) -> Fingerprints:
+    """Return the fingerprints of a table, in one pass over its data.
 
     Args:
         table: A table that `prepare` returned, its declared columns converted.
-        schema: The schema fingerprint.
         rounding: The number of decimal places, from 0 to 15, of each float column to round.
         row_order: Whether the order of the rows counts.
+        column_order: Whether the order of the columns counts.
         nan_is_null: Whether a NaN is a missing value.
-        column_fingerprints: Whether to compute them; without them the second result is empty.
+        column_fingerprints: Whether to compute the fingerprint of each column.
 
     Raises:
-        UnsupportedDataError: If a value cannot be encoded.
+        UnsupportedDataError: If a value or a column type cannot be encoded.
     """
+    types = {field.name: logical_type(field.name, field.type) for field in table.schema}
     order = _blake2b("order")()
     row_sum = 0
-    cell_sums = dict.fromkeys(table.column_names, 0) if column_fingerprints else {}
+    cell_sums = dict.fromkeys(types, 0)
+    null_counts = dict.fromkeys(types, 0)
     for batch in _batches(table):
         cells = {}
-        for name, array in zip(batch.schema.names, batch.columns, strict=True):
+        for name, array in zip(types, batch.columns, strict=True):
             settled = settle(array, places=rounding.get(name), nan_is_null=nan_is_null)
+            null_counts[name] += settled.null_count
             cells[name] = encode(name, settled)
             if column_fingerprints:
                 cell_sums[name] += _cell_sum(cells[name])
@@ -65,14 +95,15 @@ def fingerprint(  # noqa: PLR0913  # the capture options, by keyword
             row_sum += sum(_numbers(hashes))
 
     rows = table.num_rows.to_bytes(8, "little")
+    schema = _schema_fingerprint(types, column_order=column_order)
     combined = order.digest() if row_order else _sum_bytes(row_sum)
-    content = _blake2b("table")(bytes([row_order]) + rows + schema + combined).digest()
-    columns = {}
-    for name, cell_sum in cell_sums.items():
-        tag = bytes([logical_type(name, table.schema.field(name).type).tag])
-        data = encode_name(name) + tag + rows + _sum_bytes(cell_sum)
-        columns[name] = _blake2b("column")(data).digest()
-    return content, columns
+    content = _blake2b("table")(bytes([row_order]) + rows + schema + combined)
+    columns = []
+    for name, logical in types.items():
+        data = _name_and_tag(name, logical) + rows + _sum_bytes(cell_sums[name])
+        digest = _blake2b("column")(data).hexdigest() if column_fingerprints else None
+        columns.append(ColumnFingerprint(name, logical, null_counts[name] > 0, digest))
+    return Fingerprints(schema.hex(), content.hexdigest(), table.num_rows, tuple(columns))
 
 
 def row_hashes(cells: Mapping[str, pa.Array], rows: int) -> list[bytes]:
@@ -87,6 +118,15 @@ def row_hashes(cells: Mapping[str, pa.Array], rows: int) -> list[bytes]:
     in_name_order = [cells[name] for name in sorted(cells)]
     separator = pa.scalar(b"", pa.large_binary())
     return _digests("row", pc.binary_join_element_wise(*in_name_order, separator))
+
+
+def _schema_fingerprint(types: Mapping[str, LogicalType], *, column_order: bool) -> bytes:
+    names = list(types) if column_order else sorted(types)
+    return _blake2b("schema")(b"".join(_name_and_tag(name, types[name]) for name in names)).digest()
+
+
+def _name_and_tag(name: str, logical: LogicalType) -> bytes:
+    return encode_name(name) + bytes([logical.tag])
 
 
 def _batches(table: pa.Table) -> Iterator[pa.RecordBatch]:

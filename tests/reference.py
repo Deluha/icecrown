@@ -110,10 +110,18 @@ def row_hashes(columns: Sequence[Column], rows: int) -> list[bytes]:
     ]
 
 
-def content(columns: Sequence[Column], rows: int, schema: bytes, *, row_order: bool) -> bytes:
+def schema(columns: Sequence[Column], *, column_order: bool) -> bytes:
+    ordered = columns if column_order else sorted(columns, key=lambda column: column[0].encode())
+    return digest(
+        "schema", b"".join(name_bytes(name) + bytes([logical.tag]) for name, logical, _ in ordered)
+    )
+
+
+def content(columns: Sequence[Column], rows: int, *, row_order: bool, column_order: bool) -> bytes:
     hashes = row_hashes(columns, rows)
     combined = digest("order", b"".join(hashes)) if row_order else total(hashes)
-    return digest("table", struct.pack("<BQ", row_order, rows) + schema + combined)
+    head = struct.pack("<BQ", row_order, rows)
+    return digest("table", head + schema(columns, column_order=column_order) + combined)
 
 
 def column(name: str, logical: LogicalType, values: Sequence[object]) -> bytes:

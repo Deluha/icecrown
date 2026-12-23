@@ -1,7 +1,8 @@
-"""Row hashes, the content fingerprint and the column fingerprints."""
+"""Row hashes, and the fingerprints of the schema, the content and each column."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal
 from itertools import pairwise
 from typing import TYPE_CHECKING, NamedTuple
@@ -13,43 +14,43 @@ from hypothesis import strategies as st
 
 import reference
 from icecrown._canon import encode
-from icecrown._fingerprint import fingerprint, row_hashes
-from icecrown._types import logical_type
+from icecrown._fingerprint import ColumnFingerprint, Fingerprints, fingerprint, row_hashes
+from icecrown._types import LogicalType, logical_type
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
 NAN = float("nan")
 PUBLISHED = dict(reference.published("A table"))
-SCHEMA = bytes.fromhex(PUBLISHED["Schema fingerprint"])
-SCHEMA_IN_TABLE_ORDER = bytes.fromhex(PUBLISHED["Schema fingerprint, column_order"])
 VECTOR_TABLE = pa.table({"name": ["ann", "bob", None], "id": [1, 2, 2]})
 
-
-class Result(NamedTuple):
-    content: bytes
-    columns: dict[str, bytes]
+in_every_order = pytest.mark.parametrize(
+    ("row_order", "column_order"), [(False, False), (False, True), (True, False), (True, True)]
+)
 
 
 def run(
     table: pa.Table,
-    schema: bytes = SCHEMA,
     *,
     rounding: dict[str, int] | None = None,
     row_order: bool = False,
+    column_order: bool = False,
     nan_is_null: bool = True,
     column_fingerprints: bool = True,
-) -> Result:
+) -> Fingerprints:
     """Fingerprint a table with the default options but for those given."""
-    content, columns = fingerprint(
+    return fingerprint(
         table,
-        schema,
         rounding=rounding or {},
         row_order=row_order,
+        column_order=column_order,
         nan_is_null=nan_is_null,
         column_fingerprints=column_fingerprints,
     )
-    return Result(content, columns)
+
+
+def by_column(result: Fingerprints) -> dict[str, str | None]:
+    return {column.name: column.fingerprint for column in result.columns}
 
 
 # --- Published vectors --------------------------------------------------------------------------
@@ -58,26 +59,34 @@ def run(
 def test_the_fingerprints_are_the_published_vectors() -> None:
     cells = {name: encode(name, VECTOR_TABLE[name].chunk(0)) for name in ("name", "id")}
     hashes = row_hashes(cells, 3)
-    columns = run(VECTOR_TABLE).columns
+    default, in_table_order = run(VECTOR_TABLE), run(VECTOR_TABLE, column_order=True)
     computed = {
-        **{f"Row hash {row}": one for row, one in enumerate(hashes, start=1)},
-        "Sum of the row hashes": reference.total(hashes),
-        "Content fingerprint": run(VECTOR_TABLE).content,
+        **{f"Row hash {row}": one.hex() for row, one in enumerate(hashes, start=1)},
+        "Sum of the row hashes": reference.total(hashes).hex(),
+        "Schema fingerprint": default.schema,
+        "Schema fingerprint, column_order": in_table_order.schema,
+        "Content fingerprint": default.content,
         "Content fingerprint, row_order": run(VECTOR_TABLE, row_order=True).content,
-        "Content fingerprint, column_order": run(VECTOR_TABLE, SCHEMA_IN_TABLE_ORDER).content,
+        "Content fingerprint, column_order": in_table_order.content,
         "Content fingerprint, row_order and column_order": run(
-            VECTOR_TABLE, SCHEMA_IN_TABLE_ORDER, row_order=True
+            VECTOR_TABLE, row_order=True, column_order=True
         ).content,
-        "Column fingerprint of id": columns["id"],
-        "Column fingerprint of name": columns["name"],
+        "Column fingerprint of id": by_column(default)["id"],
+        "Column fingerprint of name": by_column(default)["name"],
         "Content fingerprint of the same columns with no rows": run(VECTOR_TABLE[:0]).content,
     }
-    # The cells are checked in test_canon.py, and the schema fingerprint is an input here.
-    others = {item for item in PUBLISHED if item.startswith(("Cell ", "Schema "))}
-    assert len(others) == 5
-    assert {item: one.hex() for item, one in computed.items()} == {
-        item: published for item, published in PUBLISHED.items() if item not in others
-    }
+    # test_canon.py checks every row whose item starts with "Cell", so no row is left unchecked.
+    others = {item for item in PUBLISHED if item.startswith("Cell")}
+    assert computed == {item: one for item, one in PUBLISHED.items() if item not in others}
+
+
+def test_the_columns_are_described_in_table_order() -> None:
+    result = run(VECTOR_TABLE)
+    assert result.row_count == 3
+    assert [(one.name, one.logical_type, one.has_nulls) for one in result.columns] == [
+        ("name", LogicalType.STRING, True),
+        ("id", LogicalType.INTEGER, False),
+    ]
 
 
 # --- Against the reference ----------------------------------------------------------------------
@@ -140,27 +149,48 @@ def samples(draw: st.DrawFn) -> Sample:
     return Sample(pa.table(columns), values)
 
 
-@given(samples(), st.booleans(), st.booleans(), st.integers(0, 15) | st.none(), st.binary())
+def expected(
+    columns: Sequence[reference.Column], rows: int, *, row_order: bool, column_order: bool
+) -> Fingerprints:
+    """Return what the reference computes, in the shape of the package's result."""
+    return Fingerprints(
+        reference.schema(columns, column_order=column_order).hex(),
+        reference.content(columns, rows, row_order=row_order, column_order=column_order).hex(),
+        rows,
+        tuple(
+            ColumnFingerprint(
+                name, logical, None in values, reference.column(name, logical, values).hex()
+            )
+            for name, logical, values in columns
+        ),
+    )
+
+
+@given(samples(), st.booleans(), st.booleans(), st.booleans(), st.integers(0, 15) | st.none())
 def test_any_table_is_fingerprinted_as_the_reference_does(
-    sample: Sample, row_order: bool, nan_is_null: bool, places: int | None, schema: bytes
+    sample: Sample, row_order: bool, column_order: bool, nan_is_null: bool, places: int | None
 ) -> None:
-    first = sample.table.column_names[0]
-    rounding = {} if places is None else {first: places}
+    rounding = {} if places is None else {sample.table.column_names[0]: places}
     result = run(
-        sample.table, schema, rounding=rounding, row_order=row_order, nan_is_null=nan_is_null
+        sample.table,
+        rounding=rounding,
+        row_order=row_order,
+        column_order=column_order,
+        nan_is_null=nan_is_null,
     )
     columns = sample.columns(rounding, nan_is_null=nan_is_null)
-    rows = sample.table.num_rows
-    assert result.content == reference.content(columns, rows, schema, row_order=row_order)
-    assert result.columns == {column[0]: reference.column(*column) for column in columns}
+    assert result == expected(
+        columns, sample.table.num_rows, row_order=row_order, column_order=column_order
+    )
 
 
-@pytest.mark.parametrize("row_order", [False, True])
-def test_a_table_without_columns_still_has_its_rows(row_order: bool) -> None:
+@in_every_order
+def test_a_table_without_columns_still_has_its_rows(row_order: bool, column_order: bool) -> None:
     for rows in (0, 2, 70_000):
         table = pa.table({"a": pa.nulls(rows)}).select([])
-        expected = reference.content([], rows, SCHEMA, row_order=row_order)
-        assert run(table, row_order=row_order) == (expected, {})
+        assert run(table, row_order=row_order, column_order=column_order) == expected(
+            [], rows, row_order=row_order, column_order=column_order
+        )
 
 
 @pytest.mark.parametrize("row_order", [False, True])
@@ -168,12 +198,13 @@ def test_a_table_larger_than_a_batch(row_order: bool) -> None:
     rows = 140_000
     values: dict[str, list[object]] = {
         "id": [*range(rows)],
-        "odd": [n % 2 == 1 for n in range(rows)],
+        # The only missing value is in the second of the three batches.
+        "odd": [None if n == 100_000 else n % 2 == 1 for n in range(rows)],
     }
     columns = [
-        (name, logical_type(name, pa.array(column).type), column) for name, column in values.items()
+        ("id", LogicalType.INTEGER, values["id"]),
+        ("odd", LogicalType.BOOLEAN, values["odd"]),
     ]
-    expected = reference.content(columns, rows, SCHEMA, row_order=row_order)
     aligned = pa.table(values)
     uneven = pa.table(
         {
@@ -181,9 +212,9 @@ def test_a_table_larger_than_a_batch(row_order: bool) -> None:
             "odd": chunked(values["odd"], pa.bool_(), [1, 65_536, 100_000]),
         }
     )
-    for table in (aligned, uneven):
-        assert run(table, row_order=row_order).content == expected
-    assert run(uneven).columns == {column[0]: reference.column(*column) for column in columns}
+    result = run(aligned, row_order=row_order)
+    assert result == expected(columns, rows, row_order=row_order, column_order=False)
+    assert run(uneven, row_order=row_order) == result
 
 
 def test_only_the_named_column_is_rounded() -> None:
@@ -208,8 +239,9 @@ TABLE = pa.table(
 def test_the_order_of_the_rows_counts_only_when_asked(rows: list[int]) -> None:
     moved = TABLE.take(rows)
     assert run(moved) == run(TABLE)
-    assert run(moved, row_order=True).content != run(TABLE, row_order=True).content
-    assert run(moved, row_order=True).columns == run(TABLE, row_order=True).columns
+    before, after = run(TABLE, row_order=True), run(moved, row_order=True)
+    assert after.content != before.content
+    assert (after.schema, after.columns) == (before.schema, before.columns)
 
 
 def test_exchanging_equal_rows_changes_nothing() -> None:
@@ -222,37 +254,59 @@ def test_repeated_rows_count(row_order: bool) -> None:
     assert len({run(table, row_order=row_order).content for table in tables}) == len(tables)
 
 
-def test_the_order_of_the_columns_is_left_to_the_schema_fingerprint() -> None:
-    assert run(TABLE.select(["status", "id", "price"])) == run(TABLE)
+def test_the_order_of_the_columns_counts_only_when_asked() -> None:
+    moved = TABLE.select(["status", "id", "price"])
+    before, after = run(TABLE), run(moved)
+    assert (after.schema, after.content) == (before.schema, before.content)
+    assert by_column(after) == by_column(before)
+    before, after = run(TABLE, column_order=True), run(moved, column_order=True)
+    assert after.schema != before.schema
+    assert after.content != before.content
+    assert by_column(after) == by_column(before)
 
 
 def test_exchanging_two_values_of_a_column_changes_only_the_content() -> None:
-    swapped = TABLE.set_column(0, "id", [[2, 1, 3, 3]])
-    assert run(swapped).columns == run(TABLE).columns
-    assert run(swapped).content != run(TABLE).content
-
-
-@pytest.mark.parametrize("change", [[1, 2, 3, 4], [1, 2, 3, None], ["1", "2", "3", "3"]])
-def test_a_change_reaches_only_its_own_column(change: list[object]) -> None:
-    before, after = run(TABLE), run(TABLE.set_column(0, "id", [change]))
+    before, after = run(TABLE), run(TABLE.set_column(0, "id", [[2, 1, 3, 3]]))
     assert after.content != before.content
-    assert after.columns.items() ^ before.columns.items() == {
-        ("id", before.columns["id"]),
-        ("id", after.columns["id"]),
-    }
+    assert (after.schema, after.columns) == (before.schema, before.columns)
 
 
-def test_a_new_name_changes_the_column_and_the_content() -> None:
-    before, after = run(TABLE), run(TABLE.rename_columns(["key", "price", "status"]))
+@pytest.mark.parametrize(
+    ("name", "values", "same_schema"),
+    [
+        ("id", [1, 2, 3, 4], True),
+        ("id", [1, 2, 3, None], True),
+        ("id", ["1", "2", "3", "3"], False),
+        ("key", [1, 2, 3, 3], False),
+    ],
+    ids=["value", "missing", "type", "name"],
+)
+def test_a_change_reaches_only_its_own_column(
+    name: str, values: list[object], same_schema: bool
+) -> None:
+    before, after = run(TABLE), run(TABLE.set_column(0, name, [values]))
+    assert (after.schema == before.schema) is same_schema
     assert after.content != before.content
-    assert after.columns["key"] != before.columns["id"]
-    assert after.columns["price"] == before.columns["price"]
+    assert after.columns[0].fingerprint != before.columns[0].fingerprint
+    assert after.columns[1:] == before.columns[1:]
 
 
-@pytest.mark.parametrize("row_order", [False, True])
-def test_leaving_out_the_column_fingerprints_keeps_the_content(row_order: bool) -> None:
-    without = run(TABLE, row_order=row_order, column_fingerprints=False)
-    assert without == (run(TABLE, row_order=row_order).content, {})
+def test_the_type_of_a_column_without_values_counts() -> None:
+    whole, text = (run(pa.table({"a": pa.nulls(2, arrow)})) for arrow in (pa.int64(), pa.string()))
+    assert whole.schema != text.schema
+    assert whole.content != text.content
+    assert by_column(whole) != by_column(text)
+
+
+@in_every_order
+def test_leaving_out_the_column_fingerprints_changes_nothing_else(
+    row_order: bool, column_order: bool
+) -> None:
+    full = run(TABLE, row_order=row_order, column_order=column_order)
+    without = run(TABLE, row_order=row_order, column_order=column_order, column_fingerprints=False)
+    assert without == replace(
+        full, columns=tuple(replace(column, fingerprint=None) for column in full.columns)
+    )
 
 
 def test_the_storage_time_zone_and_scale_make_no_difference() -> None:
@@ -265,3 +319,23 @@ def test_the_storage_time_zone_and_scale_make_no_difference() -> None:
     one = pa.table({name: pa.array(values, arrow) for name, (values, arrow, _) in stored.items()})
     other = pa.table({name: pa.array(values, arrow) for name, (values, _, arrow) in stored.items()})
     assert run(one) == run(other)
+
+
+@pytest.mark.parametrize("column_fingerprints", [False, True])
+@pytest.mark.parametrize(
+    ("values", "nan_is_null", "has_nulls"),
+    [
+        ([1.0, None], False, True),
+        ([1.0, NAN], True, True),
+        ([1.0, NAN], False, False),
+        ([1.0, 2.0], True, False),
+        ([None, None], True, True),
+        ([], True, False),
+    ],
+)
+def test_a_column_has_nulls_when_a_value_counts_as_missing(
+    values: list[object], nan_is_null: bool, has_nulls: bool, column_fingerprints: bool
+) -> None:
+    table = pa.table({"a": pa.array(values, pa.float64())})
+    result = run(table, nan_is_null=nan_is_null, column_fingerprints=column_fingerprints)
+    assert result.columns[0].has_nulls is has_nulls
