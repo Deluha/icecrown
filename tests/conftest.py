@@ -1,4 +1,4 @@
-"""Shared test configuration: Hypothesis profiles, and the fixtures of the hook tests."""
+"""Shared test configuration: Hypothesis profiles, the path, and the fixtures of the hook tests."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import importlib.util
 import os
 import sys
 import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -13,8 +14,10 @@ from hypothesis import HealthCheck, settings
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
     from types import ModuleType
+
+# In importlib mode pytest leaves sys.path alone, and the test modules share `reference.py`.
+sys.path.append(str(Path(__file__).parent))
 
 settings.register_profile("dev", max_examples=100)
 settings.register_profile(

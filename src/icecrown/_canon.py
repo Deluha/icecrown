@@ -76,11 +76,16 @@ def encode(name: str, array: pa.Array) -> pa.Array:
         )
         raise UnsupportedDataError(msg)
 
-    encoded_name = name.encode()
-    head = len(encoded_name).to_bytes(4, "little") + encoded_name
+    head = encode_name(name)
     # A null in any part makes the whole cell null, and only a missing value is null here.
     cells = _join(head + bytes([logical.tag]), _raw(lengths.cast(pa.uint32())), values)
     return cells.fill_null(pa.scalar(head + bytes(5), pa.large_binary()))
+
+
+def encode_name(name: str) -> bytes:
+    """Return a column name's bytes, with their length in front."""
+    encoded = name.encode()
+    return len(encoded).to_bytes(4, "little") + encoded
 
 
 def _raw(numbers: pa.Array) -> pa.Array:

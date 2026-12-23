@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import math
-import re
 import struct
 from decimal import Decimal
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pyarrow as pa  # type: ignore[import-untyped]  # pyarrow ships no type information
@@ -14,6 +11,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+import reference
 from icecrown._canon import encode, settle
 from icecrown._errors import UnsupportedDataError
 from icecrown._types import LogicalType, logical_type
@@ -24,64 +22,10 @@ if TYPE_CHECKING:
 
     Case = tuple[Sequence[object], st.SearchStrategy[object]]
 
-SPEC = Path(__file__).parents[1] / "docs" / "reference" / "fingerprint-spec.md"
 DAY_MS = 86_400_000
 NANOSECONDS = {"s": 10**9, "ms": 10**6, "us": 10**3, "ns": 1}
 INF = float("inf")
 NAN = float("nan")
-
-
-# --- The reference: one value at a time, with the standard library only -------------------------
-
-
-def reference_value(logical: LogicalType, value: object) -> bytes:
-    """Return the value bytes; a date is a number of days, another temporal value nanoseconds."""
-    match value:
-        case bytes():
-            content = value
-        case str():
-            content = value.encode()
-        case bool():
-            content = bytes([value])
-        case Decimal():
-            content = reference_decimal(value)
-        case float():
-            nan = bytes.fromhex("000000000000f87f")
-            content = nan if math.isnan(value) else struct.pack("<d", value + 0.0)
-        case int() if logical is LogicalType.INTEGER:
-            content = value.to_bytes(8 if value < 2**63 else 9, "little", signed=True)
-        case int() if logical in {LogicalType.DATE, LogicalType.TIME}:
-            content = struct.pack("<q", value)
-        case int():
-            content = struct.pack("<qI", *divmod(value, 10**9))
-        case _:
-            raise AssertionError(value)
-    return content
-
-
-def reference_decimal(value: Decimal) -> bytes:
-    sign, digits, exponent = value.as_tuple()
-    assert isinstance(exponent, int)
-    coefficient = int("".join(map(str, digits)))
-    if coefficient == 0:
-        return b"0E0"
-    while coefficient % 10 == 0:
-        coefficient //= 10
-        exponent += 1
-    return f"{'-' * sign}{coefficient}E{exponent}".encode()
-
-
-def reference_cell(name: str, logical: LogicalType, value: object) -> bytes:
-    head = struct.pack("<I", len(name.encode())) + name.encode()
-    if value is None:
-        return head + bytes(5)
-    content = reference_value(logical, value)
-    return head + struct.pack("<BI", logical.tag, len(content)) + content
-
-
-def reference_round(value: float, places: int) -> float:
-    product = value * 10.0**places
-    return float(round(product)) / 10.0**places if math.isfinite(product) else value
 
 
 # --- Arrow arrays of every storage type ---------------------------------------------------------
@@ -252,15 +196,8 @@ VECTORS = {
 }
 
 
-def published(heading: str) -> list[list[str]]:
-    """Return the cells of the table rows under a heading, without the code marks."""
-    section = SPEC.read_text(encoding="utf-8").split(f"\n### {heading}\n")[1].split("\n#")[0]
-    rows = re.findall(r"^\| (.*) \|$", section, flags=re.MULTILINE)
-    return [[part.strip().strip("`") for part in row.split("|")] for row in rows]
-
-
 def test_the_value_bytes_are_the_published_vectors() -> None:
-    rows = [row for row in published("Value bytes") if row[2].isdigit()]
+    rows = reference.published("Value bytes")
     assert len(rows) == len(VECTORS)
     assert {(logical, value) for logical, value, *_ in rows} == set(VECTORS)
     for logical, value, tag, length, content in rows:
@@ -273,11 +210,10 @@ def test_the_cells_are_those_of_the_published_table() -> None:
         "id": encode("id", pa.array([1, 2, 2])),
         "name": encode("name", pa.array(["ann", "bob", None])),
     }
-    cells = re.findall(
-        r"Cell `(\w+)` of row (\d)`? \| (\w+)", "\n".join(map(" | ".join, published("A table")))
-    )
-    assert len(cells) == 3
-    for name, row, content in cells:
+    rows = [row for row in reference.published("A table") if row[0].startswith("Cell")]
+    assert len(rows) == 3
+    for item, content in rows:
+        _, name, _, _, row = item.split()
         assert table[name][int(row) - 1].as_py() == bytes.fromhex(content)
 
 
@@ -290,7 +226,7 @@ def check(array: pa.Array, stored: Sequence[object]) -> None:
     assert cells.type == pa.large_binary()
     assert cells.null_count == 0
     assert cells.to_pylist() == [
-        reference_cell("prix \u20ac", logical, meaning(value, array.type)) for value in stored
+        reference.cell("prix \u20ac", logical, meaning(value, array.type)) for value in stored
     ]
 
 
@@ -384,7 +320,7 @@ ROUNDED = [
 
 def check_rounding(values: list[float], places: int) -> None:
     settled = settle(pa.array([*values, None], pa.float64()), places=places, nan_is_null=False)
-    check(settled, [*(reference_round(value, places) for value in values), None])
+    check(settled, [*(reference.rounded(value, places) for value in values), None])
 
 
 @pytest.mark.parametrize("places", range(16))
@@ -450,7 +386,7 @@ def test_a_time_too_large_for_nanoseconds_is_refused_and_not_shown(count: int) -
 
 
 def test_what_is_stored_under_a_null_does_not_matter() -> None:
-    missing = [reference_cell("x", LogicalType.NULL, None)]
+    missing = [reference.cell("x", LogicalType.NULL, None)]
     for arrow in (pa.large_string(), pa.large_binary()):
         assert encode("x", huge(arrow, b"\x02")).to_pylist() == missing
     counts = pa.py_buffer(struct.pack("<q", 2**63 - 1))
