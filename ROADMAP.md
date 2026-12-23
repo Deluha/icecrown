@@ -3,17 +3,14 @@
 The planned scope of the next release. `CHANGELOG.md` records what shipped; this file records what is
 planned. A release's section leaves this file when the release is tagged. Owner decisions are dated.
 
-Three marks show how firm a value is:
+Two marks show how firm a value is:
 
 - *proposed* — a default the owner accepted on 2026-11-25. A phase may bring it back to the owner with a
   reason; it never changes one on its own.
 - *revised* — changed or added by the independent review of 2026-11-25 (library engineering and technical
   design), and accepted by the owner the same day. It binds like a *proposed* default.
-- *suggested* — drafted by the review of 2026-12-23 and **not accepted**. It binds nothing, and where it
-  differs from the text around it, that text stands. The sign-off of the phase it is listed under puts it
-  to the owner like an item with no default. Accepted, it is folded into the text and dated; refused, it
-  is deleted. Each one carries a number (S10, S11, …; S1 to S9 were accepted on 2026-12-23) and a
-  [confidence label](.claude/skills/project-icecrown-development/references/recipes.md#decision-format).
+The suggestions of the review of 2026-12-23 (S1 to S18) were accepted by the owner that day. They are
+folded into the text and dated.
 
 ## What Project Icecrown is
 
@@ -153,7 +150,8 @@ is merged. Kick-off prompt: "Implement Phase N of `ROADMAP.md` following its Run
    "Unreleased" section at the top of `CHANGELOG.md`; Phase 7 turns it into the release entry.
 6. **Stay in scope.** The scope rules bind every phase. A phase that finds an agreed item infeasible, or
    needs something not listed here, stops and asks the owner; it never narrows or widens scope itself.
-7. **Tests are offline.** No test touches the network or a live database.
+7. **Tests are offline.** No test touches the network or a live database. One exception (owner,
+   2026-12-23): the opt-in PostgreSQL job of Phase 2.
 8. **Each phase ships something usable.** The package builds, installs and passes its tests from the
    built wheel at the end of every phase.
 
@@ -328,7 +326,7 @@ Agreed design:
 - A capture option that changes the fingerprint (a declared schema, rounding, order sensitivity, NaN
   handling, index handling) is recorded in the baseline file. `verify` uses the recorded options; an
   explicit argument that conflicts with them is an error, never a silent override.
-- `freeze` creates a baseline and refuses to replace an existing one; replacing is `accept` (Phase 5).
+- `freeze` creates a baseline and refuses to replace an existing one; replacing is `accept` (Phase 2).
 
 Decided (owner, 2026-12-23):
 
@@ -360,50 +358,45 @@ Decided (owner, 2026-12-23):
 
 ### Phase 2 — Gunship Battle: sources, the command and the basic gate
 
-After this phase the command line can freeze and verify at fingerprint level, with exit codes, in CI.
+After this phase the command line can freeze, verify and accept at fingerprint level, with exit codes,
+in CI.
 
 | Commit | Content |
 |---|---|
 | 1 | Source registry and the adapter contract: a source turns a reference into Arrow record batches with logical types. |
-| 2 | File sources: Parquet, and CSV read with pinned parsing options (no implicit null strings, no silent type inference): the schema found at `freeze` is recorded in the baseline and re-applied at `verify`, where a value that no longer fits is a finding. |
-| 3 | SQL source behind the optional extra: a table name or a query file, read inside one transaction; the connection URL comes from the `ICECROWN_DB_URL` environment variable only and is never written to a baseline, a log or an error message. An order-sensitive snapshot of a query without a stated order is refused. Tested on in-memory SQLite and on synthetic typed result sets for the types SQLite lacks. |
-| 4 | Minimal `icecrown.toml`: each snapshot declared once (name, source, capture options). No secrets. |
-| 5 | The `icecrown` command: `freeze`, `verify` (fingerprint match or drift, naming the columns whose fingerprint moved) and `status` (the declared snapshots and whether each has a baseline, without reading any source); shared flags; `--quiet`; banners on a terminal only. |
-| 6 | Exit codes, documented and tested. |
+| 2 | File sources: Parquet, and CSV read with pinned parsing options (no implicit null strings, no silent type inference): column types are declared and every other column is read as text; the resulting schema is recorded in the baseline at `freeze` and re-applied at `verify`, where a value that no longer fits is a finding. |
+| 3 | SQL source behind the optional extra: a table name or a query file, read inside one transaction; the connection URL comes only from an environment variable (`ICECROWN_DB_URL`, unless the snapshot names another) and is never written to a baseline, a log or an error message. An order-sensitive snapshot of a query without a stated order is refused. Tested on in-memory SQLite and on synthetic typed result sets for the types SQLite lacks; an opt-in CI job, outside the `CI gate`, tests against a real PostgreSQL. |
+| 4 | Minimal `icecrown.toml`: each snapshot declared once (name, source, capture options and, for SQL, optionally the name of the environment variable that holds its URL). No secrets. |
+| 5 | `accept` in the API: replace an existing baseline with the current state. The `icecrown` command: `freeze`, `verify` (fingerprint match or drift, naming the columns whose fingerprint moved), `accept` and `status` (the declared snapshots and whether each has a baseline, without reading any source); shared flags; `--quiet`; banners on a terminal only. |
+| 6 | Exit codes, documented and tested, an unexpected internal error included. |
 | 7 | Docs and changelog entry. |
 
 Sign-off: the adapter contract; the `icecrown.toml` schema with a sample file; CSV parsing options; the
 command and flag names; the CLI library (*proposed*: `argparse`, no new dependency); the exit-code table
 (*proposed*: 0 match, 1 drift, 2 usage or configuration error, 3 missing baseline; *revised*: 4 when a
-source cannot be read, so CI can tell drift from an infrastructure failure); behaviour on a first run
-with no baseline (*proposed*: fail, and say how to freeze); *revised*, replacing `sql:<query>` with
-`--url`: no inline query and no URL flag, because both end up in shell history, process lists and CI logs.
+source cannot be read, so CI can tell drift from an infrastructure failure; 5 on an unexpected internal
+error (owner, 2026-12-23)); behaviour on a first run with no baseline (*proposed*: fail, and say how to
+freeze); *revised*, replacing `sql:<query>` with `--url`: no inline query and no URL flag, because both
+end up in shell history, process lists and CI logs.
 
-*Suggested* (review of 2026-12-23):
+Decided (owner, 2026-12-23):
 
-- **S10 — Bring `accept` forward to this phase.** From Phase 1 `freeze` refuses to replace a baseline,
-  but `accept` arrives in Phase 5, so until then the only way to update one is to delete its file by
-  hand. Recommended: `accept` in the API and the command here; Phase 5 keeps the pytest flag and the
-  final output. Changes the "(Phase 5)" in the Phase 1 design and commit 2 of Phase 5. Confidence: high.
-- **S11 — Say how CSV types are found at `freeze`.** Commit 2 rules out silent inference but still speaks
-  of the schema "found". Arrow's own inference reads `001` as the integer 1. Options: declared types,
-  with every other column read as text; or inference that `freeze` prints and records. Recommended: the
-  first, declared in `icecrown.toml` or through the schema argument of `freeze` (Phase 1), and applied
-  while the file is parsed, because a later cast cannot bring `001` back. It never loses a value, but an
-  undeclared number column does not match its DataFrame. Confidence: medium.
-- **S12 — Give an internal error its own exit code.** Python exits with 1 on an uncaught exception, and 1
-  means drift here, so a crash would read as drift. Recommended: add 5, "unexpected internal error";
-  codes 0 to 4 stay as they are. One gap remains: a failure while the package itself loads, such as a
-  broken `pyarrow`, happens before the command can catch it and still exits with 1, so the exit-code
-  table says so. Confidence: high.
-- **S13 — Allow more than one database.** Commit 3 takes the URL from `ICECROWN_DB_URL` *only*, which
-  means one database per run. Recommended: a snapshot in `icecrown.toml` may name another environment
-  variable, never a URL; without one, `ICECROWN_DB_URL` applies. Changes that "only". Confidence: medium.
-- **S14 — Test against a real PostgreSQL.** SQLite has no native decimal, date or timestamp type, and
-  synthetic result sets do not show what a driver returns. Options: an opt-in CI job outside the `CI
-  gate`; or a check by hand before the release. Recommended: the opt-in job. It needs an exception to R5
-  and to step 7 of Running a phase, a new workflow, and a PostgreSQL driver among the development
-  dependencies. Confidence: medium.
+- **`accept` comes in this phase.** `freeze` refuses to replace a baseline, so without `accept` the only
+  way to update one would be to delete its file by hand. Phase 5 keeps the pytest flag and the final
+  output.
+- **CSV types.** They are declared in `icecrown.toml` or through the schema argument of `freeze` (Phase
+  1), and applied while the file is parsed, because a later cast cannot bring back `001` once it was read
+  as the integer 1. No value is lost, but an undeclared number column does not match its DataFrame.
+- **Exit code 5: unexpected internal error.** Python exits with 1 on an uncaught exception, and 1 means
+  drift here. Codes 0 to 4 stay as they are. One gap remains: a failure while the package itself loads,
+  such as a broken `pyarrow`, happens before the command can catch it and still exits with 1. The
+  exit-code table says so.
+- **More than one database.** A snapshot in `icecrown.toml` may name another environment variable, never
+  a URL. Without one, `ICECROWN_DB_URL` applies.
+- **A real PostgreSQL.** SQLite has no native decimal, date or timestamp type, and synthetic result sets
+  do not show what a driver returns. The opt-in job needs a new workflow, a PostgreSQL driver among the
+  development dependencies, and an exception to R5; the commit that adds the job writes that exception
+  into the rule.
 
 ### Phase 3 — Lord Marrowgar: findings and schema diff
 
@@ -438,23 +431,22 @@ same sign); what a diff does without a frozen copy (*proposed*: it reports that 
 and the moved columns are available, and names the freeze option and the two-source form); the size it
 must handle (*proposed*: 5 million rows × 50 columns on 8 GB — in the benchmark suite, not in CI).
 
-*Suggested* (review of 2026-12-23):
+Decided (owner, 2026-12-23):
 
-- **S15 — Make the diff follow the capture options.** By default the fingerprint treats NaN and null as
-  one value, and a snapshot may round, but the tolerance semantics above mention neither. A diff could
-  then report a change that `verify` calls a match. Recommended: in a diff against a frozen copy, two
-  values are equal when they match under the NaN and rounding options recorded in the baseline, *or* when
-  the unrounded values are within tolerance. A diff of two sources has no baseline, so it uses the
-  defaults unless flags say otherwise. Confidence: medium.
+- **The diff follows the capture options.** By default the fingerprint treats NaN and null as one value,
+  and a snapshot may round, so a diff that ignored both could report a change that `verify` calls a
+  match. In a diff against a frozen copy, two values are equal when they match under the NaN and rounding
+  options recorded in the baseline, *or* when the unrounded values are within tolerance. A diff of two
+  sources has no baseline, so it uses the defaults unless flags say otherwise.
 
 ### Phase 5 — Deathbringer Saurfang: the full gate
 
 | Commit | Content |
 |---|---|
-| 1 | `icecrown verify` with tolerances: an equal fingerprint passes; otherwise, with a frozen copy, the tolerance diff decides; without one, it is drift. |
-| 2 | `icecrown accept`: replace an existing baseline with the current state. The change to the baseline file, and the commit message the user writes for it, are the history. |
+| 1 | `icecrown verify` with tolerances: an equal fingerprint passes; otherwise, with a frozen copy, the tolerance diff decides; without one, it is drift, and `verify` says that the tolerances were not applied. `freeze` warns when a snapshot declares tolerances and has no frozen copy. |
+| 2 | The final output of `icecrown accept` (the command itself comes in Phase 2). The change to the baseline file, and the commit message the user writes for it, are the history. |
 | 3 | The pytest plugin, registered through the standard entry point: a `frostmourne` fixture (`frostmourne.verify(table)`), a default snapshot name derived from the test id, an `--icecrown-accept` flag, safe under parallel test runs, and a report of baselines no test used. Tested with pytest's own plugin-testing fixture. |
-| 4 | A documented GitHub Actions example that runs `verify` on a pull request with a read-only token and writes the result to the job summary; it works on pull requests from forks. |
+| 4 | A documented GitHub Actions example that runs `verify` on a pull request with a read-only token and writes the result to the job summary; on pull requests from forks it works for snapshots of files and of data built in the run. |
 | 5 | Docs and changelog entry. |
 
 Sign-off: the fixture's name and signature (*revised*: `frostmourne`, replacing `icecrown`, which would
@@ -462,20 +454,16 @@ shadow `import icecrown` inside a test module); *revised*, replacing the in-stor
 reason: no history file — it would conflict on every merge, and git already records who changed a
 baseline, when and why; the `status` and `accept` output.
 
-*Suggested* (review of 2026-12-23):
+Decided (owner, 2026-12-23):
 
-- **S16 — Say when tolerances cannot apply.** They need a frozen copy, and git ignores frozen copies by
-  default, so in CI a fresh checkout reports any float difference as drift. Committing a small copy is
-  already agreed (Phase 1) and solves this, at the price of cell values in git. What is missing is a
-  warning, and an answer for copies too large to commit. Recommended: `freeze` warns when a snapshot
-  declares tolerances and has no copy, `verify` says that its tolerances were not applied, and the guide
-  sends large data to the two-source diff of Phase 4. That diff runs the pipeline twice. Confidence:
-  medium.
-- **S17 — Limit the claim about forks (commit 4).** On the `pull_request` event GitHub passes no secrets
-  to a run from a fork, so a snapshot that needs a database URL cannot run there. Say that the example
-  works for snapshots of files and of data built in the run, and that switching to `pull_request_target`
-  to reach the secret is unsafe: the example has to check out the pull request, so the fork's code would
-  run with the secret. Confidence: high.
+- **When tolerances cannot apply.** They need a frozen copy, and git ignores frozen copies by default, so
+  in CI a fresh checkout reports any float difference as drift. Committing a small copy (Phase 1) solves
+  this, at the price of cell values in git. For data too large to commit, the guide points to the
+  two-source diff of Phase 4, which runs the pipeline twice.
+- **Forks (commit 4).** On the `pull_request` event GitHub passes no secrets to a run from a fork, so a
+  snapshot that needs a database URL cannot run there. The example says so, and says that switching to
+  `pull_request_target` to reach the secret is unsafe: the example has to check out the pull request, so
+  the fork's code would run with the secret.
 
 ### Phase 6 — Lady Deathwhisper: reports
 
@@ -497,22 +485,21 @@ in the console, off by default in Markdown and JSON, behind `--show-values`); th
 | 1 | `icecrown verify`, `freeze` and `accept` with no argument run every snapshot in `icecrown.toml`; one combined report and exit code. |
 | 2 | An end-to-end example project under `examples/`, exercised by a test under `tests/`. |
 | 3 | Documentation pass on the site: quick start, user guide, the fingerprint spec and store-format reference, the compatibility promise, a comparison with related tools. |
-| 4 | Release preparation: the v0.1.0 entry in `CHANGELOG.md`, version `0.1.0`, the Status row of this phase set to "In review". |
+| 4 | Release preparation: the v0.1.0 entry in `CHANGELOG.md`, version `0.1.0`, the workflow change that publishes the documentation site on GitHub Pages, the Status row of this phase set to "In review". |
 
 Release steps, after the pull request merges, each by or with the owner: tag `v0.1.0` → the release
 workflow builds and waits at the approval gate → the owner approves → PyPI publish with attestations and
-the GitHub Release. A follow-up commit then removes the v0.1 section from this file.
+the GitHub Release. The owner switches on GitHub Pages with the release. A follow-up commit then removes
+the v0.1 section from this file.
 
 Sign-off: the combined report's layout; the go / no-go for publishing v0.1.0 — a public release is
 never made without the owner's explicit confirmation.
 
-*Suggested* (review of 2026-12-23):
+Decided (owner, 2026-12-23):
 
-- **S18 — Plan where the documentation is published.** The fingerprint is called a published
-  specification, but CI only keeps the built site as an artifact and no phase hosts it. Options: GitHub
-  Pages, which serves one site, so keeping the pages of an older version is extra work; or Read the Docs,
-  which keeps a site per version but adds an account. Recommended: GitHub Pages, switched on with the
-  release. It needs a workflow change and an owner setting. Confidence: medium.
+- **Where the documentation is published.** On GitHub Pages, switched on with the release, because the
+  fingerprint is called a published specification and CI only keeps the built site as an artifact. Pages
+  serves one site, so keeping the pages of an older version is extra work.
 
 ### After v0.1
 
