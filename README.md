@@ -19,9 +19,10 @@ snapshot tests:
 4. **Accept** an intended change explicitly; the commit that changes the baseline file is the record.
 
 The baseline is a small, hash-only text file committed next to the code — no cell values — and the same
-data gives the same fingerprint whether it arrives as an Arrow table, a pandas DataFrame, a CSV, a
-Parquet file or a SQL result. The fingerprint is a published specification with test vectors. A Python
-library, an `icecrown` command and a pytest plugin; no server, no account, no network access.
+logical data, with the same column names and logical types, gives the same fingerprint whether it arrives
+as an Arrow table, a pandas DataFrame, a CSV, a Parquet file or a SQL result. The fingerprint is a
+published specification with test vectors. A Python library, an `icecrown` command and a pytest plugin; no
+server, no account, no network access.
 
 ## Quick start
 

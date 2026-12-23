@@ -8,8 +8,9 @@ Project Icecrown is in development; no feature has shipped yet. The plan is in t
 `ROADMAP.md`.
 ```
 
-The baseline is a small, hash-only text file committed next to the code, and the same data gives the
-same fingerprint whether it arrives as a DataFrame, a CSV, a Parquet file or a SQL result.
+The baseline is a small, hash-only text file committed next to the code, and the same logical data,
+with the same column names and logical types, gives the same fingerprint whether it arrives as a
+DataFrame, a CSV, a Parquet file or a SQL result.
 
 ```{toctree}
 :maxdepth: 2
