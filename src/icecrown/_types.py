@@ -265,10 +265,10 @@ def type_named(name: str) -> pa.DataType:
 
 
 def without_parameters(name: str) -> str:
-    """Return the name of a type up to its parameters, for an error message.
+    """Return the name of a type that is refused up to its parameters, for the error message.
 
-    No message may show a parameter, because it can be cell content: pandas turns the keys of
-    dictionaries into the field names of a struct, and a sparse type names its fill value.
+    Its parameters can be cell content: pandas turns the keys of dictionaries into the field names
+    of a struct, and a sparse type names its fill value.
     """
     return re.split(r"[\[<(]", name, maxsplit=1)[0]
 
