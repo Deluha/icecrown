@@ -9,8 +9,9 @@ Two marks show how firm a value is:
   reason; it never changes one on its own.
 - *revised* — changed or added by the independent review of 2026-11-25 (library engineering and technical
   design), and accepted by the owner the same day. It binds like a *proposed* default.
-The suggestions of the review of 2026-12-23 (S1 to S18) were accepted by the owner that day. They are
-folded into the text and dated.
+
+The suggestions of the review of 2026-12-23 were all accepted by the owner that day. They are folded into
+the text and dated.
 
 ## What Project Icecrown is
 
@@ -308,8 +309,8 @@ digits": an opt-in number of decimal places per column, documented as unstable a
 the recommended route for floats is a frozen copy with tolerances, Phase 4); timestamps (*revised*:
 zone-aware values are hashed as UTC instants with the zone recorded beside the schema hash; naive and
 aware never match each other; one fixed integer unit); decimals (*revised*: the numeric value is hashed,
-the scale is recorded beside the schema hash); column order (*proposed*: recorded, not hashed unless asked);
-per-column fingerprints in the baseline file (*revised*: on by default, with an option to leave them
+the scale is recorded beside the schema hash); column order (*proposed*: recorded, not hashed unless
+asked); per-column fingerprints in the baseline file (*revised*: on by default, with an option to leave them
 out, since they reveal more about low-cardinality columns); the baseline file's JSON layout with a
 sample; the `.icecrown/` layout; the signatures of `freeze` and `verify`; the throughput target
 (*revised*: set at sign-off from a short spike, before commit 3 fixes the design).
@@ -391,12 +392,13 @@ Decided (owner, 2026-12-23):
   drift here. Codes 0 to 4 stay as they are. One gap remains: a failure while the package itself loads,
   such as a broken `pyarrow`, happens before the command can catch it and still exits with 1. The
   exit-code table says so.
-- **More than one database.** A snapshot in `icecrown.toml` may name another environment variable, never
-  a URL. Without one, `ICECROWN_DB_URL` applies.
+- **More than one database.** A single variable would allow one database per run, so a snapshot in
+  `icecrown.toml` may name another environment variable, never a URL. Without one, `ICECROWN_DB_URL`
+  applies.
 - **A real PostgreSQL.** SQLite has no native decimal, date or timestamp type, and synthetic result sets
   do not show what a driver returns. The opt-in job needs a new workflow, a PostgreSQL driver among the
   development dependencies, and an exception to R5; the commit that adds the job writes that exception
-  into the rule.
+  into the rule and every place that repeats it.
 
 ### Phase 3 — Lord Marrowgar: findings and schema diff
 
@@ -443,7 +445,7 @@ Decided (owner, 2026-12-23):
 
 | Commit | Content |
 |---|---|
-| 1 | `icecrown verify` with tolerances: an equal fingerprint passes; otherwise, with a frozen copy, the tolerance diff decides; without one, it is drift, and `verify` says that the tolerances were not applied. `freeze` warns when a snapshot declares tolerances and has no frozen copy. |
+| 1 | `icecrown verify` with tolerances: an equal fingerprint passes; otherwise, with a frozen copy, the tolerance diff decides; without one, it is drift, and `verify` says that any declared tolerances were not applied. `freeze` warns when a snapshot declares tolerances and has no frozen copy. |
 | 2 | The final output of `icecrown accept` (the command itself comes in Phase 2). The change to the baseline file, and the commit message the user writes for it, are the history. |
 | 3 | The pytest plugin, registered through the standard entry point: a `frostmourne` fixture (`frostmourne.verify(table)`), a default snapshot name derived from the test id, an `--icecrown-accept` flag, safe under parallel test runs, and a report of baselines no test used. Tested with pytest's own plugin-testing fixture. |
 | 4 | A documented GitHub Actions example that runs `verify` on a pull request with a read-only token and writes the result to the job summary; on pull requests from forks it works for snapshots of files and of data built in the run. |
