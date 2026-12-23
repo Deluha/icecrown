@@ -55,6 +55,17 @@ ARROW_TYPES = {
 }
 TYPE_PAIRS = [(logical, arrow) for logical, types in ARROW_TYPES.items() for arrow in types]
 
+
+class Point(pa.ExtensionType):  # type: ignore[misc]  # pyarrow is untyped
+    """An extension type that has its parameter in its name."""
+
+    def __init__(self) -> None:
+        super().__init__(pa.int64(), "geo.point[ann@example.org]")
+
+    def __arrow_ext_serialize__(self) -> bytes:
+        return b""
+
+
 # Each with the kind that a message names.
 UNSUPPORTED = [
     (pa.list_(pa.int64()), "list"),
@@ -68,6 +79,7 @@ UNSUPPORTED = [
     (pa.month_day_nano_interval(), "month_day_nano_interval"),
     (pa.uuid(), "extension<arrow.uuid>"),
     (pa.opaque(pa.int64(), "ann@example.org", "vendor"), "extension<arrow.opaque>"),
+    (Point(), "extension<geo.point>"),
     (pa.dictionary(pa.int8(), pa.list_(pa.struct([("ann@example.org", pa.int64())]))), "list"),
     (
         pa.run_end_encoded(pa.int32(), pa.opaque(pa.int64(), "kind", "vendor")),
@@ -142,7 +154,7 @@ def test_an_unsupported_type_is_refused_by_kind(arrow: pa.DataType, kind: str) -
     with pytest.raises(UnsupportedDataError) as caught:
         logical_type("amount", arrow)
     assert f'"amount" has the type {kind}, which' in str(caught.value)
-    # The field names of a struct can be cell values.
+    # A parameter, such as the field names of a struct, can be a cell value.
     assert "ann@example.org" not in str(caught.value)
 
 
@@ -347,6 +359,13 @@ def test_prepare_refuses_a_date64_within_a_day(milliseconds: int, encoding: str 
     with pytest.raises(UnsupportedDataError, match='"when"') as caught:
         prepare(pa.table({"when": column}))
     assert not re.search(r"\d{3}", str(caught.value))
+
+
+@pytest.mark.parametrize("run_ends", [[-3, 0, 5], [4, 2, 5]], ids=["not-positive", "falling"])
+def test_prepare_refuses_run_ends_that_are_not_positive_and_increasing(run_ends: list[int]) -> None:
+    runs = unchecked_runs(run_ends, pa.array([7, 8, 9]))
+    with pytest.raises(pa.ArrowInvalid, match="run end"):
+        prepare(pa.table({"x": runs}))
 
 
 # --- Conversions that keep every value ---------------------------------------------------------

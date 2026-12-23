@@ -264,24 +264,30 @@ def type_named(name: str) -> pa.DataType:
     return arrow
 
 
-def _kind(plain: pa.DataType) -> str:
-    """Return the name of an unsupported type without its parameters, for an error message.
+def without_parameters(name: str) -> str:
+    """Return the name of a type up to its parameters, for an error message.
 
-    pandas turns the keys of dictionaries, which are cell content, into the field names of a struct,
-    and no message may show those.
+    No message may show a parameter, because it can be cell content: pandas turns the keys of
+    dictionaries into the field names of a struct, and a sparse type names its fill value.
     """
+    return re.split(r"[\[<(]", name, maxsplit=1)[0]
+
+
+def _kind(plain: pa.DataType) -> str:
     if isinstance(plain, pa.BaseExtensionType):
-        return f"extension<{plain.extension_name}>"
-    return str(plain).partition("<")[0]
+        return f"extension<{without_parameters(plain.extension_name)}>"
+    return without_parameters(str(plain))
 
 
 def _decode(array: pa.Array) -> pa.Array:
     if pa.types.is_dictionary(array.type):
         return _repeatable(array.dictionary).take(array.indices)
     if pa.types.is_run_end_encoded(array.type):
-        # The run ends and the values are those of the whole array, also when it is a slice. Not
-        # `from_arrays`, which validates: it would refuse a value that a plain column may hold, with
-        # an error that quotes it.
+        # The run ends and the values are those of the whole array, also when it is a slice.
+        # `from_buffers` does not check that the run ends are positive and increase, without which
+        # decoding gives wrong values or crashes. `from_arrays` does, but not with the values: it
+        # would refuse one that a plain column may hold, with an error that quotes it.
+        pa.RunEndEncodedArray.from_arrays(array.run_ends, pa.nulls(len(array.values)))
         values = _repeatable(array.values)
         runs = pa.Array.from_buffers(
             pa.run_end_encoded(array.type.run_end_type, values.type),

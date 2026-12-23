@@ -102,10 +102,11 @@ A table can drift without a changed column: the same values, paired differently 
 reported as a note.
 
 Data that cannot be fingerprinted, an invalid option and a missing baseline raise an error that derives
-from `icecrown.IcecrownError`. Two kinds of error do not: a file-system error, such as a missing
-permission or a full disk, stays the `OSError` that Python raised, and an argument that Python itself
-cannot use, such as a number or a path with a null character for `directory`, may raise a `TypeError` or
-a `ValueError`.
+from `icecrown.IcecrownError`. Three kinds of error do not: a file-system error, such as a missing
+permission or a full disk, stays the `OSError` that Python raised; an argument that Python itself cannot
+use, such as a number or a path with a null character for `directory`, may raise a `TypeError` or a
+`ValueError`; and malformed Arrow data, such as run ends that do not increase, may raise an error of
+pyarrow.
 
 ### DataFrames
 

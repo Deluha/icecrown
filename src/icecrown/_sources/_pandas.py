@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import datetime as dt
 import decimal
-import re
 from typing import TYPE_CHECKING
 
 import numpy as np  # not a dependency of its own: pandas needs it
@@ -16,6 +15,7 @@ import pandas as pd
 import pyarrow as pa
 
 from icecrown._errors import OptionError, UnsupportedDataError
+from icecrown._types import without_parameters
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -153,8 +153,7 @@ def _convert(name: str, values: pd.Series) -> pa.Array | pa.ChunkedArray:
         # one, for the option nan_is_null to decide on.
         return pa.array(values, from_pandas=objects)
     except _CONVERSION_ERRORS:
-        # Only the kind: a parameter, such as the fill value of a sparse type, can be cell content.
-        kind = re.split(r"[\[<]", str(values.dtype))[0]
+        kind = without_parameters(str(values.dtype))
         msg = (
             f'Column "{name}" has the pandas type {kind} and cannot be converted to Arrow: a value '
             "or the type has no exact counterpart there. Convert the column to a supported type or "

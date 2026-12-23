@@ -53,6 +53,28 @@ class LocalZone(dt.tzinfo):
         return None
 
 
+class PlaceType(pd.api.extensions.ExtensionDtype):  # type: ignore[misc]  # pandas is untyped
+    """A pandas type that has its parameter in its name."""
+
+    name = f"geo({HIDDEN})"
+    type = object
+
+
+class Places(pd.api.extensions.ExtensionArray):  # type: ignore[misc]  # pandas is untyped
+    """A column without rows, of a type that Arrow lacks."""
+
+    dtype = PlaceType()
+
+    def __len__(self) -> int:
+        return 0
+
+    def __arrow_array__(self, type: Any = None) -> None:  # noqa: A002  # the name pyarrow gives it
+        raise TypeError
+
+    def copy(self) -> Places:
+        return self
+
+
 def read(values: Any, dtype: Any = object) -> pa.ChunkedArray:
     """Return what a DataFrame of one column becomes."""
     table = read_table(pd.DataFrame({"x": pd.Series(values, dtype=dtype)}), index=None)
@@ -441,9 +463,16 @@ def test_a_type_that_arrow_lacks_is_refused() -> None:
     assert "complex128" in refusal(pd.DataFrame({"x": [1j]}))
 
 
-def test_the_fill_value_of_a_sparse_column_is_not_shown() -> None:
-    sparse = pd.arrays.SparseArray(["a", HIDDEN], fill_value=HIDDEN, dtype=object)
-    assert "the pandas type Sparse and" in refusal(pd.DataFrame({"x": sparse}))
+@pytest.mark.parametrize(
+    ("values", "kind"),
+    [
+        (pd.arrays.SparseArray(["a", HIDDEN], fill_value=HIDDEN, dtype=object), "Sparse"),
+        (Places(), "geo"),
+    ],
+    ids=["sparse", "custom"],
+)
+def test_the_parameters_of_a_pandas_type_are_not_shown(values: Any, kind: str) -> None:
+    assert f"the pandas type {kind} and" in refusal(pd.DataFrame({"x": values}))
 
 
 # --- Column names -------------------------------------------------------------------------------
