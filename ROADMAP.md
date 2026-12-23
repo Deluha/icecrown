@@ -3,12 +3,17 @@
 The planned scope of the next release. `CHANGELOG.md` records what shipped; this file records what is
 planned. A release's section leaves this file when the release is tagged. Owner decisions are dated.
 
-Two marks show how firm a value is:
+Three marks show how firm a value is:
 
 - *proposed* — a default the owner accepted on 2026-11-25. A phase may bring it back to the owner with a
   reason; it never changes one on its own.
 - *revised* — changed or added by the independent review of 2026-11-25 (library engineering and technical
   design), and accepted by the owner the same day. It binds like a *proposed* default.
+- *suggested* — drafted by the review of 2026-12-23 and **not accepted**. It binds nothing, and where it
+  differs from the text around it, that text stands. The sign-off of the phase it is listed under puts it
+  to the owner like an item with no default; S1 to S3 come before Phase 1 starts. Accepted, it is folded
+  into the text and dated; refused, it is deleted. Each one carries a number (S1, S2, …) and a
+  [confidence label](.claude/skills/project-icecrown-development/references/recipes.md#decision-format).
 
 ## What Project Icecrown is
 
@@ -113,6 +118,16 @@ Accepted as proposed (owner, 2026-11-25):
   format, the fingerprint spec), what 0.x may break and how a deprecation is announced is written down
   in Phase 0 and published with the release.
 
+*Suggested* (review of 2026-12-23), for the owner before Phase 1 starts:
+
+- **S1 — Qualify the headline promise.** Say "the same logical data, *with the same column names and
+  logical types*, gives the same fingerprint whether it arrives as …". A CSV carries no types, and pandas
+  turns an integer column with a null into floats, so the unqualified promise cannot hold. Changes the
+  opening of this file, `README.md` and `docs/index.md`. Confidence: high.
+- **S2 — Point to the compatibility promise instead of listing it.** `docs/compatibility.md` also names
+  the pytest plugin, `icecrown.toml` and the JSON report as public; the list above does not. Replace the
+  bracketed list with a link, so the fact has one home. Confidence: high.
+
 ### Status
 
 | Phase | Status | Pull request |
@@ -163,7 +178,7 @@ Builds the process and the pipeline every later phase runs under. No product fea
 | 4 | Routing skill `.claude/skills/project-icecrown-development/`: `SKILL.md` is a routing table only (task → the one file holding its detail); `references/` holds `conventions.md` (hard rules in full, module layout, simplicity audit, error handling), `style.md` (comments, console messages, CLI flags), `architecture.md` (module map, codenames, data flow), `qa-and-ci.md` (gates, verify, workflows), `checkers.md` (what each guard parses), `recipes.md` (grep-before-coding, decision format, orchestration, lessons loop) and `references/workflows/` (`adding-a-source.md`, `changing-the-fingerprint.md`, `changing-the-store-format.md`, `adding-a-cli-command.md`, `changing-guidance.md`, `releasing.md`). Product facts (fingerprint spec, store format, user guide) live once, under `docs/`; the skill points there. |
 | 5 | Agents `.claude/agents/`: `implementer` (writer, from a complete brief; Read, Grep, Glob, Edit, Write, Bash), `reader` (read-only, reads spanning more than three files, answers with `file:line`; Read, Grep, Glob), `reviewer` (independent diff review, never the author, never edits; Read, Grep, Glob, Bash), `scribe` (notes outside the repository tree, never committed; Read, Write). Model and effort live only in agent frontmatter and the roles table of `recipes.md`. |
 | 6 | Path rules `.claude/rules/` (pointer-only, at most 6 non-blank body lines, one per guarded area) and command skills (pointer-only): `verify`, `review-diff`, `guidance-change`, `new-source`, `release`. |
-| 7 | `.claude/settings.json` (default mode, allow-list for the verify and check commands, `ask` gates mirroring the ask-first list, `deny` for secret files and the built-in explore agent) and hooks: `session-start.sh` (dev environment and git hooks in cloud sessions, skipped by `ICECROWN_SKIP_DEV_SETUP=1`) and `post_edit_check.py` (lint after an edit). |
+| 7 | `.claude/settings.json` (default mode, allow-list for the verify and check commands, `ask` gates mirroring the ask-first list, `deny` for secret files and the built-in explore agent) and hooks: `session-start.sh` (dev environment and git hooks in cloud sessions, skipped by `ICECROWN_SKIP_DEV_SETUP=1`) and `post_edit_check.py` (lint after an edit). A third hook was added after the phase; [qa-and-ci.md](.claude/skills/project-icecrown-development/references/qa-and-ci.md#hooks) lists them all. |
 | 8 | Checkers under `tools/`, their tests under `tests/tools/`: `check_conventions.py` (the mechanical code conventions), `check_guidance_integrity.py` (pointers and anchors resolve, the `CLAUDE.md` budget, one routing row per reference, rule and command-skill shape), `check_docs_sync.py` (a code change in a documented area touches its doc; `[skip-docs]` on its own line in a commit body is the escape hatch), and `verify.py` (every check plus lint, format check, type check and tests; one pass/fail table). The checker hooks join the pre-commit config (docs-sync at commit-msg). |
 | 9 | CI: `ci-pre-commit`, `ci-docs-sync`, `ci-tests` (the support-policy matrix on Linux, macOS and Windows, including one arm64 runner; lowest-bound, latest and pre-release dependency jobs; coverage; ending in one `CI gate` check) and `ci-build` (source distribution and wheel built on every pull request, metadata checked, the test suite run against the installed wheel). |
 | 10 | Supply chain: every action pinned to a commit hash, least-privilege token permissions at the top of each workflow, workflow linting (actionlint and a workflow security linter), code scanning, dependency review, an OpenSSF Scorecard workflow, `dependabot.yml`, `CODEOWNERS`, and the branch ruleset the owner applies to `main`. |
@@ -265,6 +280,22 @@ Confirmed at sign-off (owner, 2026-11-26):
 - **The PyPI name.** A pending trusted publisher does not reserve a name, so after the TestPyPI
   rehearsal `0.1.0.dev0` is also published to PyPI (pip skips pre-releases by default).
 
+Owner steps still open. Commits 1, 10, 11 and 13 and the sign-off above rely on them, and no session can
+take them. State checked on 2026-12-23.
+
+- **The repository settings.** No ruleset is imported, so `main` is unprotected, and private
+  vulnerability reporting is off although `SECURITY.md` sends reporters there. The list is in
+  [qa-and-ci.md](.claude/skills/project-icecrown-development/references/qa-and-ci.md#repository-settings).
+- **The release rehearsal.** `icecrown` is on neither TestPyPI nor PyPI and the repository has no tag, so
+  the pipeline is unproven and the name is not reserved. The steps are in
+  [releasing.md](.claude/skills/project-icecrown-development/references/workflows/releasing.md#one-time-setup-owner).
+  Whether the environments and the pending publishers exist was not checked.
+
+*Suggested* (review of 2026-12-23):
+
+- **S3 — Give both steps a deadline.** Recommended: before the Phase 1 pull request merges. Confidence:
+  high.
+
 ### Phase 1 — Frostmourne: soul capture and the Frozen Throne
 
 The lead feature. After this phase the Python API can freeze a table and say whether another one matches.
@@ -312,6 +343,47 @@ Agreed design:
   that conflicts with them is an error, never a silent override.
 - `freeze` creates a baseline and refuses to replace an existing one; replacing is `accept` (Phase 5).
 
+*Suggested* (review of 2026-12-23), to settle before the specification in commit 1 is written. S5 to S8
+change the fingerprint specification, S9 the store layout, and S4 the tests, the public API and the
+baseline. S11 below relies on S4.
+
+- **S4 — Let the caller pass a schema, and reword the cross-source property test (commit 10).** Without a
+  schema, numpy-backed pandas does not always agree with nullable pandas and Arrow. An integer column
+  with a null becomes float, and some columns that are empty or hold only nulls lose their type (dates,
+  times, decimals and binary among them). Recommended: an optional schema argument on `freeze`, recorded
+  in the baseline as a capture option, so `verify` reuses it. The test then always passes one and keeps
+  integers within ±2^53, the range a float holds exactly, in columns that hold a null; a second test pins
+  what happens without a schema. The cost: a schema can hide a column that turned from integer to float,
+  so `verify` reports, as information, each column whose incoming type the schema changed. S6 and S11
+  rely on this item. Confidence: medium.
+- **S5 — Say whether the time zone and the decimal scale are hashed.** They are "recorded in the schema",
+  but commit 5 hashes only names and logical types. Options: record them beside the hash, like storage
+  width, so equal instants and equal amounts match across sources; or hash them, so a changed zone or
+  scale is drift. Recommended: record them, and report a change as information. Confidence: medium.
+- **S6 — Define a column that is empty or holds only nulls.** Its type is often lost: it arrives as
+  Arrow's `null` type from pandas objects, from a Parquet file pandas wrote from them, and from a SQLite
+  query, which reports no column types. It keeps its type where the source declares one. Options: `null`
+  is a type of its own and matches only itself; or such a column matches any type. Recommended: the
+  first, with the schema of S4 as the way to state the type. The second would report a match between
+  types that differ. The cost: a column that is empty on one run and not on the next also reads as
+  retyped. Confidence: low.
+- **S7 — Define float width.** Commit 2 hashes the value, not its storage width, but gives an example for
+  integers only. Recommended: widen float16 and float32 to float64 exactly and hash that, so 0.5 matches
+  in every width and 0.1 does not, because the stored values differ. Confidence: high.
+- **S8 — Specify how a column fingerprint is combined.** Recommended: the same order-insensitive sum as
+  the content fingerprint. Then a value swapped between two rows moves the content but no column, so
+  `verify` needs a message for that case: "the same values, paired differently across rows". It can say
+  so only when the baseline holds column fingerprints; an order-sensitive snapshot also needs a message
+  for reordered rows. Confidence: medium.
+- **S9 — Name a frozen copy after its snapshot.** With rounding on, or with NaN and null treated as one,
+  two datasets with different values can share a content fingerprint, and so a file name (commit 8): one
+  snapshot's copy can then hold another's values and still pass its check. Each accepted change also
+  leaves the old copy behind, and clean-up is only planned for Sindragosa. Options: `<name>.parquet`,
+  replaced with its baseline; or `<name>` plus the fingerprint, which keeps old copies and needs a
+  clean-up command. Recommended: `<name>.parquet`. The cost: after a branch switch an ignored copy can be
+  out of date, which the check on reading reports unless the two fingerprints are equal. Confidence:
+  medium.
+
 ### Phase 2 — Gunship Battle: sources, the command and the basic gate
 
 After this phase the command line can freeze and verify at fingerprint level, with exit codes, in CI.
@@ -332,6 +404,32 @@ command and flag names; the CLI library (*proposed*: `argparse`, no new dependen
 source cannot be read, so CI can tell drift from an infrastructure failure); behaviour on a first run
 with no baseline (*proposed*: fail, and say how to freeze); *revised*, replacing `sql:<query>` with
 `--url`: no inline query and no URL flag, because both end up in shell history, process lists and CI logs.
+
+*Suggested* (review of 2026-12-23):
+
+- **S10 — Bring `accept` forward to this phase.** From Phase 1 `freeze` refuses to replace a baseline,
+  but `accept` arrives in Phase 5, so until then the only way to update one is to delete its file by
+  hand. Recommended: `accept` in the API and the command here; Phase 5 keeps the pytest flag and the
+  final output. Changes the "(Phase 5)" in the Phase 1 design and commit 2 of Phase 5. Confidence: high.
+- **S11 — Say how CSV types are found at `freeze`.** Commit 2 rules out silent inference but still speaks
+  of the schema "found". Arrow's own inference reads `001` as the integer 1. Options: declared types,
+  with every other column read as text; or inference that `freeze` prints and records. Recommended: the
+  first, declared in `icecrown.toml` or through the schema argument of S4, and applied while the file is
+  parsed, because a later cast cannot bring `001` back. It never loses a value, but an undeclared number
+  column does not match its DataFrame. Confidence: medium.
+- **S12 — Give an internal error its own exit code.** Python exits with 1 on an uncaught exception, and 1
+  means drift here, so a crash would read as drift. Recommended: add 5, "unexpected internal error";
+  codes 0 to 4 stay as they are. One gap remains: a failure while the package itself loads, such as a
+  broken `pyarrow`, happens before the command can catch it and still exits with 1, so the exit-code
+  table says so. Confidence: high.
+- **S13 — Allow more than one database.** Commit 3 takes the URL from `ICECROWN_DB_URL` *only*, which
+  means one database per run. Recommended: a snapshot in `icecrown.toml` may name another environment
+  variable, never a URL; without one, `ICECROWN_DB_URL` applies. Changes that "only". Confidence: medium.
+- **S14 — Test against a real PostgreSQL.** SQLite has no native decimal, date or timestamp type, and
+  synthetic result sets do not show what a driver returns. Options: an opt-in CI job outside the `CI
+  gate`; or a check by hand before the release. Recommended: the opt-in job. It needs an exception to R5
+  and to step 7 of Running a phase, a new workflow, and a PostgreSQL driver among the development
+  dependencies. Confidence: medium.
 
 ### Phase 3 — Lord Marrowgar: findings and schema diff
 
@@ -366,6 +464,15 @@ same sign); what a diff does without a frozen copy (*proposed*: it reports that 
 and the moved columns are available, and names the freeze option and the two-source form); the size it
 must handle (*proposed*: 5 million rows × 50 columns on 8 GB — in the benchmark suite, not in CI).
 
+*Suggested* (review of 2026-12-23):
+
+- **S15 — Make the diff follow the capture options.** By default the fingerprint treats NaN and null as
+  one value, and a snapshot may round, but the tolerance semantics above mention neither. A diff could
+  then report a change that `verify` calls a match. Recommended: in a diff against a frozen copy, two
+  values are equal when they match under the NaN and rounding options recorded in the baseline, *or* when
+  the unrounded values are within tolerance. A diff of two sources has no baseline, so it uses the
+  defaults unless flags say otherwise. Confidence: medium.
+
 ### Phase 5 — Deathbringer Saurfang: the full gate
 
 | Commit | Content |
@@ -380,6 +487,21 @@ Sign-off: the fixture's name and signature (*revised*: `frostmourne`, replacing 
 shadow `import icecrown` inside a test module); *revised*, replacing the in-store history with a required
 reason: no history file — it would conflict on every merge, and git already records who changed a
 baseline, when and why; the `status` and `accept` output.
+
+*Suggested* (review of 2026-12-23):
+
+- **S16 — Say when tolerances cannot apply.** They need a frozen copy, and git ignores frozen copies by
+  default, so in CI a fresh checkout reports any float difference as drift. Committing a small copy is
+  already agreed (Phase 1) and solves this, at the price of cell values in git. What is missing is a
+  warning, and an answer for copies too large to commit. Recommended: `freeze` warns when a snapshot
+  declares tolerances and has no copy, `verify` says that its tolerances were not applied, and the guide
+  sends large data to the two-source diff of Phase 4. That diff runs the pipeline twice. Confidence:
+  medium.
+- **S17 — Limit the claim about forks (commit 4).** On the `pull_request` event GitHub passes no secrets
+  to a run from a fork, so a snapshot that needs a database URL cannot run there. Say that the example
+  works for snapshots of files and of data built in the run, and that switching to `pull_request_target`
+  to reach the secret is unsafe: the example has to check out the pull request, so the fork's code would
+  run with the secret. Confidence: high.
 
 ### Phase 6 — Lady Deathwhisper: reports
 
@@ -409,6 +531,14 @@ the GitHub Release. A follow-up commit then removes the v0.1 section from this f
 
 Sign-off: the combined report's layout; the go / no-go for publishing v0.1.0 — a public release is
 never made without the owner's explicit confirmation.
+
+*Suggested* (review of 2026-12-23):
+
+- **S18 — Plan where the documentation is published.** The fingerprint is called a published
+  specification, but CI only keeps the built site as an artifact and no phase hosts it. Options: GitHub
+  Pages, which serves one site, so keeping the pages of an older version is extra work; or Read the Docs,
+  which keeps a site per version but adds an account. Recommended: GitHub Pages, switched on with the
+  release. It needs a workflow change and an owner setting. Confidence: medium.
 
 ### After v0.1
 
