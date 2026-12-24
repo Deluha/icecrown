@@ -1,0 +1,111 @@
+{
+  "columns": [
+    {
+      "fingerprint": "c9d1da8f2b662e3d7dce0217b15654002b58348a93e80230e332e8e453cb1939",
+      "has_nulls": true,
+      "name": "whole",
+      "storage": "int64",
+      "type": "integer"
+    },
+    {
+      "fingerprint": "0312f9a7e9cf5fb7badcf398a64ab5b570388de2022302e98f05f19d9133bfbd",
+      "has_nulls": true,
+      "name": "large",
+      "storage": "uint64",
+      "type": "integer"
+    },
+    {
+      "fingerprint": "e846674572bb3fa6f79377e9223dc558a1f6e605c813d7a2274aea0002c45b3f",
+      "has_nulls": true,
+      "name": "real",
+      "storage": "double",
+      "type": "float"
+    },
+    {
+      "fingerprint": "6baec8025256b942f45728b1ba8c38058154b4d625bc6802a93125fdb3fb9b52",
+      "has_nulls": true,
+      "name": "flag",
+      "storage": "bool",
+      "type": "boolean"
+    },
+    {
+      "fingerprint": "479c7939c19ea71e8452e91bb37f4e29905f2f39b63483372596d3b85c0324b5",
+      "has_nulls": true,
+      "name": "café",
+      "storage": "string",
+      "type": "string"
+    },
+    {
+      "fingerprint": "c536f47846f52a90a1752d5bd5c8f53665d6acdbe0051e87bfb9d093f3a2b3a4",
+      "has_nulls": true,
+      "name": "bytes",
+      "storage": "binary",
+      "type": "binary"
+    },
+    {
+      "fingerprint": "56b9c532f96b28bcb3db89a2ababe8ba3bed2145e536e58299be0ae79afbab1b",
+      "has_nulls": true,
+      "name": "day",
+      "storage": "date32[day]",
+      "type": "date"
+    },
+    {
+      "fingerprint": "31f1978a506d366cdb021ad82220ebeec862563faa2c170c47e50648b84480b0",
+      "has_nulls": true,
+      "name": "clock",
+      "storage": "time64[ns]",
+      "type": "time"
+    },
+    {
+      "fingerprint": "154f11c59e4855520c3c3b836efe14093930482d3e68875a4e681e9d10bc5349",
+      "has_nulls": true,
+      "name": "naive",
+      "storage": "timestamp[ns]",
+      "type": "timestamp"
+    },
+    {
+      "fingerprint": "d39c4b66d5175f6114ea9d9f9ea28323092e1f44f7e171bb223316878933a04c",
+      "has_nulls": true,
+      "name": "aware",
+      "storage": "timestamp[ns]",
+      "time_zone": "Europe/Paris",
+      "type": "timestamp_aware"
+    },
+    {
+      "fingerprint": "29ee7cfaa903c62ed6d6228c96440007c490f673a485b9b443f45dd4e320ea1e",
+      "has_nulls": true,
+      "name": "span",
+      "storage": "duration[ns]",
+      "type": "duration"
+    },
+    {
+      "fingerprint": "4caac36675ad5ccd0070b14d8d8793e034c8b87106c45874b8d729b26e2f7b84",
+      "has_nulls": true,
+      "name": "amount",
+      "scale": 2,
+      "storage": "decimal128",
+      "type": "decimal"
+    },
+    {
+      "fingerprint": "e7a73ae3b1d4ade4133c07f4e5663362a4d09af79cd0b8056ebbf82775647795",
+      "has_nulls": true,
+      "name": "nothing",
+      "storage": "null",
+      "type": "null"
+    }
+  ],
+  "content_fingerprint": "f995e95b5ea330253bb65340e128d93f5c157f774445c40db570a132d9d48f36",
+  "fingerprint_spec": 1,
+  "name": "defaults",
+  "options": {
+    "column_order": false,
+    "index": null,
+    "nan_is_null": true,
+    "rounding": {},
+    "row_order": false,
+    "schema": null
+  },
+  "row_count": 6,
+  "schema_fingerprint": "101980704aa48132a57bad5d5adb4ef326bc4144eab9bc5293e1f47a0cb0d07e",
+  "store_format": 1
+}

@@ -121,8 +121,8 @@ Accepted as proposed (owner, 2026-11-25):
 
 | Phase | Status | Pull request |
 |---|---|---|
-| 0 — Light's Hammer: foundation and guidance | In review | [#2](https://github.com/Deluha/icecrown/pull/2) |
-| 1 — Frostmourne: soul capture and the Frozen Throne | Not started | |
+| 0 — Light's Hammer: foundation and guidance | Merged | [#2](https://github.com/Deluha/icecrown/pull/2) |
+| 1 — Frostmourne: soul capture and the Frozen Throne | In review | [#10](https://github.com/Deluha/icecrown/pull/10) |
 | 2 — Gunship Battle: sources, the command and the basic gate | Not started | |
 | 3 — Lord Marrowgar: findings and schema diff | Not started | |
 | 4 — Blood Prince Council: row and value diff | Not started | |
@@ -359,6 +359,58 @@ Decided (owner, 2026-12-23):
 - **An old frozen copy.** When a baseline is replaced and no new copy is requested, the old copy is
   deleted. Left in place, it would hold the values of the old baseline and fail its check at the next
   read, unless the two fingerprints are equal. A deleted copy that was not committed cannot be recovered.
+
+Confirmed at sign-off (owner, 2026-12-23):
+
+- **The fingerprint.** The accepted defaults above, in the concrete form of the
+  [specification](docs/reference/fingerprint-spec.md), version 1. A column fingerprint covers the
+  column's own name, type and values, not the table's schema. Timestamps and durations are whole seconds
+  and nanoseconds, because nanoseconds in 64 bits cannot hold the year 9999. Rounding takes 0 to 15
+  places, on float columns only. NaN counts as missing by default.
+- **What a declared schema may convert.** Only the lossless conversions the specification lists. Anything
+  else is refused at `freeze`; at `verify` the column is reported as unfit and the result never matches.
+  A declared schema may name only some of the columns.
+- **Layout.** `.icecrown/snapshots/<name>.json` and, on request, `.icecrown/frozen/<name>.parquet`.
+  Icecrown writes `.icecrown/.gitignore`, holding `/frozen/`, when it creates the folder and never
+  touches it again. A name has 1 to 100 characters from `a-z`, `0-9`, `_`, `-` and `.`, starts with a
+  letter or digit and does not end in a dot; Windows device names are refused.
+- **Baseline file.** JSON with a two-space indent. Top level: `columns`, `content_fingerprint`,
+  `fingerprint_spec`, `name`, `options`, `row_count`, `schema_fingerprint`, `store_format`. Each column,
+  in table order: `name`, `type` (the logical type hashed), `storage` (the Arrow type that arrived),
+  `has_nulls`, `fingerprint` unless left out, and `scale` or `time_zone` where they apply. Options:
+  `column_order`, `index`, `nan_is_null`, `rounding`, `row_order`, `schema`. A declared schema is recorded
+  as type names, one per column, such as `"amount": "decimal128(12, 2)"`.
+- **Frozen copy.** The values before rounding, with an `icecrown.row_hash` column; a table that already
+  has a column of that name is refused.
+- **Signatures.** `freeze(table, name, *, schema=None, rounding=None, row_order=False,
+  column_order=False, nan_is_null=True, index=None, column_fingerprints=True, frozen_copy=False,
+  directory=".icecrown")` returns a `Soul`. `verify(table, name, *, schema=None, rounding=None,
+  row_order=None, column_order=None, nan_is_null=None, index=None, directory=".icecrown")` returns a
+  `VerifyResult`; `None` means the recorded option. Drift is a result, not an exception, and the library
+  prints nothing. If the baseline records no `index`, `verify` accepts the one passed. `Soul` has the
+  fields of the baseline file, with `to_json()` and `from_json()`; `Column` and `CaptureOptions` are
+  exported with it.
+- **`VerifyResult`.** `matches`, `baseline`, `actual`, `changed_columns`, `added_columns`,
+  `removed_columns`, `retyped_columns`, `unfit_columns` and `notes`; it is true only when it matches.
+- **Exceptions**, under `IcecrownError`: `UnsupportedDataError`, `DeclaredSchemaError`, `OptionError`,
+  `SnapshotNameError`, `BaselineExistsError`, `BaselineNotFoundError`, `BaselineFormatError` and
+  `FrozenCopyError`.
+- **pandas.** An object column that holds more than one Python type, missing values aside, is refused:
+  the conversion to Arrow accepts some mixtures silently. An index other than the default one is refused
+  unless the caller says whether it is data.
+- **Throughput target.** One million rows by ten columns on one core within 10 seconds, and within 3
+  without column fingerprints. The spike took 7.4 and 1.5 seconds on Python 3.11 with pyarrow 18.0.0, and
+  5.3 and 1.3 on Python 3.13 with pyarrow 26.0.1 (2.1 GHz Xeon). A target, not a CI gate.
+
+Decided before the pull request (owner, 2026-12-23):
+
+- **Extension types that pyarrow does not know.** A column whose field metadata names an extension type is
+  refused, as it is by a pyarrow that knows the type.
+- **Time zones.** A zone that is a file path is refused, in a table and in a declared schema: a baseline
+  records the zone, and a path can hold a user name.
+- **Times too large.** A `time` that does not fit in 64 bits as nanoseconds is refused.
+- **Times outside a day.** A `time` that is negative, or of 24 hours or more, is accepted and hashed as the
+  number it is.
 
 ### Phase 2 — Gunship Battle: sources, the command and the basic gate
 

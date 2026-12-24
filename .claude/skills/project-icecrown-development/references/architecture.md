@@ -13,20 +13,20 @@ points. Planned modules carry the phase that adds them.
 | `icecrown/__init__.py` | — | The public API: re-exports and `__all__` | 0 |
 | `_versions.py` | Frozen Throne | The format-version registry: store-format and fingerprint-spec versions | 1 |
 | `_errors.py` | — | The exception hierarchy, rooted at `IcecrownError` | 1 |
-| `_messages.py` | — | Console message helpers and the banner | 1 |
+| `_messages.py` | — | Console message helpers and the banner | 2 |
 | `_types.py` | Frostmourne | The logical-type registry on Arrow | 1 |
 | `_canon.py` | Frostmourne | Canonical byte form of each cell | 1 |
 | `_fingerprint.py` | Frostmourne | Row hashes, content and schema fingerprints | 1 |
 | `_soul.py` | Frostmourne | The `Soul` baseline object and its stable JSON form | 1 |
 | `_store.py` | Frozen Throne | `.icecrown/` layout, snapshot names, atomic writes | 1 |
 | `_frozen.py` | Frozen Throne | Optional frozen copies (Parquet) | 1 |
-| `_sources/` | Gunship Battle | The source registry and one module per adapter | 2 |
+| `_sources/` | Gunship Battle | The source registry and one module per adapter | 1, 2 |
 | `_config.py` | Gunship Battle | `icecrown.toml` | 2 |
 | `__main__.py` | Gunship Battle | The `icecrown` command (entry point, flow only) | 2 |
 | `_findings.py` | Lord Marrowgar | The finding model and its console rendering | 3 |
 | `_schema_diff.py` | Lord Marrowgar | Schema comparison of two souls | 3 |
 | `_row_diff.py` | Blood Prince Council | Keyed reconciliation and value diff | 4 |
-| `_gate.py` | Deathbringer Saurfang | `verify` / `accept` decisions with tolerances | 5 |
+| `_gate.py` | Deathbringer Saurfang | `freeze` and `verify`; `accept` and tolerances | 1, 5 |
 | `pytest_plugin.py` | Deathbringer Saurfang | The `frostmourne` fixture (entry point, flow only) | 5 |
 | `_reports/` | Lady Deathwhisper | Markdown and JSON reports | 6 |
 | `_suite.py` | The Lich King | Running every declared snapshot as one | 7 |

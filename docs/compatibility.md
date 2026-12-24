@@ -15,6 +15,9 @@ announced.
 - The fingerprint specification ([reference](reference/fingerprint-spec.md)).
 - The JSON report schema.
 
+The command, the pytest plugin, `icecrown.toml` and the JSON report do not exist yet; each is public from
+the release that ships it.
+
 Everything else is private and may change in any release: every module or name that starts with an
 underscore, the wording and layout of console output and Markdown reports, and the banner.
 
@@ -55,6 +58,8 @@ from each other; both versions are written into every baseline file.
   reaches its end of life is dropped in a minor release and announced in the changelog.
 - **Dependencies**: each has a stated lower bound, tested in CI together with the latest release.
   Raising a lower bound is announced in the changelog.
+- **Machines**: little-endian only, which nearly every current machine is. On a big-endian one the
+  fingerprints would be wrong without an error.
 - **Fixes**: only the latest release receives fixes, security fixes included.
 
 ## What the fingerprint does not promise

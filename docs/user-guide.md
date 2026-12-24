@@ -1,15 +1,150 @@
 # User guide
 
 ```{note}
-This guide grows with each phase of the roadmap. It will cover installation, freezing a dataset,
-verifying it in CI, reading a diff, and accepting an intended change.
+This guide grows with each phase of the roadmap. It will also cover verifying in CI, reading a diff,
+and accepting an intended change.
 ```
 
 ## Installation
+
+Nothing is released on PyPI yet. From the first release on:
 
 ```bash
 pip install icecrown
 ```
 
-The only runtime dependency is `pyarrow`. The pandas adapter and the SQL source are optional extras:
-`pip install "icecrown[pandas]"` and `pip install "icecrown[sql]"`.
+The only runtime dependency is `pyarrow`. DataFrames need the optional extra for pandas:
+`pip install "icecrown[pandas]"`.
+
+## Freeze and verify
+
+`freeze` records the fingerprints of a table as the baseline of a snapshot, and `verify` compares
+another table with it. Both take a `pyarrow.Table` or a `pandas.DataFrame`.
+
+```python
+import icecrown
+
+icecrown.freeze(orders, "orders", rounding={"amount": 2})
+
+result = icecrown.verify(todays_orders, "orders")
+if not result:
+    print(result)
+```
+
+```text
+orders: drift. 1200 rows, as in the baseline.
+  changed: amount
+  note: paid_at time zone was Europe/Paris, now UTC
+```
+
+The baseline is the file `.icecrown/snapshots/orders.json`; the
+[store format](reference/store-format.md) describes it. `freeze` never replaces a baseline: delete
+the file to freeze the snapshot again. The check is made before the write, so two `freeze` calls for
+one new name at the same time can both succeed, and the last one stays. When `freeze` refuses
+anything, it writes nothing.
+
+### What to commit
+
+Commit the baselines, `.icecrown/snapshots/*.json`, and `.icecrown/.gitignore`, whose one line
+`/frozen/` keeps frozen copies out of version control. Icecrown writes `.gitignore` only when it
+creates the store folder. If the folder already existed, or a clone came without the file, add it with
+that line yourself.
+
+### Options
+
+| Argument of `freeze` | Default | Meaning |
+|---|---|---|
+| `schema` | `None` | A `pyarrow.Schema` with the types to convert the named columns to before hashing |
+| `rounding` | `None` | The number of decimal places, 0 to 15, of each float column to round |
+| `row_order` | `False` | Whether the order of the rows counts |
+| `column_order` | `False` | Whether the order of the columns counts |
+| `nan_is_null` | `True` | Whether a NaN is a missing value |
+| `index` | `None` | Whether the [index of a DataFrame](#dataframes) is data |
+| `column_fingerprints` | `True` | Whether to record a fingerprint of each column, which names the columns that changed |
+| `frozen_copy` | `False` | Whether to keep the values too, in `.icecrown/frozen/`, which [`.gitignore`](#what-to-commit) keeps out of version control; it [holds your data](#what-the-store-reveals) |
+| `directory` | `".icecrown"` | The store folder |
+
+`verify` uses the options that the baseline recorded, so it needs only the table, the name and the
+`directory`. It accepts the first six as well, and raises an `OptionError` when one differs from the
+recorded value.
+
+Rounding does not absorb every small difference: two values that differ only in the last bit can lie on
+either side of a rounding boundary, and then round to different results. With `rounding={"amount": 2}`,
+2.675 and the float just below it do not match.
+
+### What the store reveals
+
+A baseline holds no values, but its hashes are not salted. The fingerprint of a column with few distinct
+values says the most: someone who can guess the values can check the guess against the committed file.
+`column_fingerprints=False` leaves the column fingerprints out; the content fingerprint, which stays, has
+[the same limit](compatibility.md#what-the-fingerprint-does-not-promise).
+
+A frozen copy holds the values themselves, and only the [`.gitignore`](#what-to-commit) of the store
+folder keeps it out of version control. Committing a small one is a supported choice, and it puts those
+values in version control; the [store format](reference/store-format.md#frozen-copy) says how.
+
+### The result
+
+Drift is a result, not an exception. The result is true when the table matches, `str(result)` is the
+report above, and these attributes hold its parts:
+
+| Attribute | Holds |
+|---|---|
+| `matches` | Whether the fingerprints are equal and every column fits its declared type |
+| `baseline`, `actual` | What was recorded of the frozen table, and the same of this one |
+| `changed_columns` | Columns with other values, or, when the number of rows changed, every column that kept its type |
+| `added_columns`, `removed_columns` | Columns that only this table has, or only the baseline |
+| `retyped_columns` | Columns of another logical type, such as a float that was an integer |
+| `unfit_columns` | Columns that do not fit the type that the schema declares |
+| `notes` | What else is worth knowing, such as another time zone or decimal scale; there can be notes on a match too |
+
+A table can drift without a changed column: the same values, paired differently across rows, are
+reported as a note.
+
+Data that cannot be fingerprinted, an invalid option and a missing baseline raise an error that derives
+from `icecrown.IcecrownError`. Three kinds of error do not: a file-system error, such as a missing
+permission or a full disk, stays the `OSError` that Python raised; an argument that Python itself cannot
+use, such as a number or a path with a null character for `directory`, may raise a `TypeError` or a
+`ValueError`; and malformed Arrow data, such as run ends that do not increase, may raise an error of
+pyarrow.
+
+### Refused columns
+
+The [specification](reference/fingerprint-spec.md#logical-types) lists what is refused. Two cases can
+surprise:
+
+- **An extension type**, such as `arrow.uuid`, is also refused where pyarrow does not know it and shows
+  the plain type it is stored as, as long as the metadata of the field names it. Cast the column to that
+  type: `table.set_column(0, "key", table["key"].cast(pyarrow.binary(16)))`, with 0 for the position of
+  the column.
+- **A time zone read from a file** can have the path as its name. Give the name of the zone, which keeps
+  every instant: `table["paid_at"].cast(pyarrow.timestamp("us", "Europe/Paris"))`, or for a datetime
+  column of a DataFrame `frame["paid_at"].dt.tz_convert("Europe/Paris")`. Convert an `object` column with
+  `pandas.to_datetime(frame["paid_at"], utc=True)` first.
+
+### DataFrames
+
+A DataFrame and an Arrow table with the same data and types have the same fingerprints. pandas has no
+type of its own for some data, which then arrives as another type:
+
+- Integers with a missing value are floats in pandas.
+- An `object` column that is empty or has only missing values has no type at all.
+
+For these, declare the type with `schema`, or give the column a nullable pandas type such as `Int64`
+or `string`.
+
+A DataFrame is refused when Arrow would change a value:
+
+- **Column names** must be strings.
+- **The index** is dropped when it is the default one: the integers 0, 1, 2 and so on, without a
+  name. For any other, also one of floats or an empty one of objects, say whether it is data:
+  `index=True` makes each level a column, for which every level needs a name, and `index=False` drops
+  it.
+- **Missing values** in an `object` column are `None`, `NaT`, `pandas.NA` and the `NaN` of Python and
+  of `decimal.Decimal`. The `NaN` of a NumPy `float16` or `float32` stays a NaN, as every NaN in a
+  column of floats does, and `nan_is_null` decides whether it is missing.
+- **An `object` column** must hold one Python type. Datetimes must all have a time zone or all have
+  none, and a `time` must have none. A UTC offset with a fraction of a second is refused, and so may
+  be one with seconds: convert those datetimes to UTC. `pandas.Timestamp` and `pandas.Timedelta`
+  objects with nanoseconds must first be converted with `pandas.to_datetime` or
+  `pandas.to_timedelta`.

@@ -55,7 +55,8 @@ the docstrings of the names in `icecrown.__all__`. The local build command is in
 - Hypothesis: the `dev` profile locally, `ci` in CI (`HYPOTHESIS_PROFILE=ci`: derandomised, no
   example database, more examples).
 - Coverage: branch coverage of `icecrown`, at least 90 %, combined across the CI matrix.
-- Golden fingerprints (Phase 1) are pinned values that every matrix cell must reproduce.
+- Golden fingerprints (`tests/test_golden.py`) are pinned values that every matrix cell must
+  reproduce.
 - Benchmarks are opt-in and never a CI gate.
 
 ## Support matrix

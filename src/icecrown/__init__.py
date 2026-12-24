@@ -1,12 +1,43 @@
 """Project Icecrown: snapshot testing for tabular data.
 
-Freeze a dataset's fingerprint, verify it on every run or pull request, and see which rows,
-columns and values moved when it changed.
+Freeze a dataset's fingerprint, verify it on every run or pull request, and see which columns
+changed. Naming the rows and values that moved is planned.
 """
 
 from importlib.metadata import version as _version
 
+from icecrown._errors import (
+    BaselineExistsError,
+    BaselineFormatError,
+    BaselineNotFoundError,
+    DeclaredSchemaError,
+    FrozenCopyError,
+    IcecrownError,
+    OptionError,
+    SnapshotNameError,
+    UnsupportedDataError,
+)
+from icecrown._gate import VerifyResult, freeze, verify
+from icecrown._soul import CaptureOptions, Column, Soul
+
 __version__: str = _version("icecrown")
 """The installed version of the package, read from its distribution metadata."""
 
-__all__ = ["__version__"]
+__all__ = [
+    "BaselineExistsError",
+    "BaselineFormatError",
+    "BaselineNotFoundError",
+    "CaptureOptions",
+    "Column",
+    "DeclaredSchemaError",
+    "FrozenCopyError",
+    "IcecrownError",
+    "OptionError",
+    "SnapshotNameError",
+    "Soul",
+    "UnsupportedDataError",
+    "VerifyResult",
+    "__version__",
+    "freeze",
+    "verify",
+]
