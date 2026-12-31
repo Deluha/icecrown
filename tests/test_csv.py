@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import io
+import re
 import subprocess
 import sys
 from decimal import Decimal
@@ -18,7 +19,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from icecrown import DeclaredSchemaError, OptionError, SourceError, freeze, verify
-from icecrown._sources import Request, read_table
+from icecrown._sources import Request, _csv, read_table
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -107,6 +108,65 @@ def test_every_text_comes_back(
     assert [tuple(row.values()) for row in table.to_pylist()] == rows
 
 
+def test_a_line_break_across_two_blocks_is_kept(path: Path) -> None:
+    # The carriage return is the last byte of the first 16 MiB.
+    start = b"x\n" + b"a" * 1021 + b"\n"
+    row = b"b" * 1023 + b"\n"
+    content = start + row * (16 * 1024 - 2) + b"c" * 1020 + b'\n"d\r'
+    assert len(content) == 16 * 1024 * 1024
+    table = read(path, content + b'\ne"\n')
+    assert table.column("x")[-1].as_py() == "d\r\ne"
+
+
+def test_a_value_keeps_a_byte_order_mark_wherever_a_block_starts(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    values = ["\ufeffa", "\ufeff\ufeff", "b"]
+    content = "\ufeffx\n" + "\n".join(values)
+    for size in range(4, 20):
+        monkeypatch.setattr(_csv, "_BLOCK", size)
+        assert read(path, content).to_pydict() == {"x": values}
+
+
+def rows_of(text: str) -> list[list[str]] | None:
+    """Return the rows that the csv module reads, or None for a file that the source refuses."""
+    try:
+        rows = [row or [""] for row in csv.reader(io.StringIO(text, newline=""), strict=True)]
+    except csv.Error:
+        return None
+    unfinished = len(rows) == 1 and not text.endswith(("\r", "\n"))
+    if unfinished or any(len(row) != len(rows[0]) for row in rows):
+        return None
+    return rows
+
+
+@given(
+    header=st.sampled_from(["x", "x,y", '"x\r\n1",y']),
+    body=st.one_of(
+        st.lists(st.sampled_from(['"', ",", "\n", "\r", "\r\n", "a", "é"]), max_size=20),
+        # Mostly whole values, so that more files are accepted.
+        st.lists(st.sampled_from(['"a""\r\n"', '"\r"', '""', 'a"', ",", "\r\n"]), max_size=12),
+    ),
+    size=st.integers(1, 24),
+)
+def test_a_file_is_read_exactly_or_refused(
+    tmp_path_factory: pytest.TempPathFactory, header: str, body: list[str], size: int
+) -> None:
+    path = tmp_path_factory.mktemp("csv") / "orders.csv"
+    text = f"{header}\n{''.join(body)}"
+    expected = rows_of(text)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_csv, "_BLOCK", size)
+        if expected is None:
+            refusal(path, text)
+        else:
+            table = read(path, text)
+            assert [
+                table.column_names,
+                *map(list, zip(*table.to_pydict().values(), strict=True)),
+            ] == expected
+
+
 # --- Refused files ------------------------------------------------------------------------------
 
 
@@ -131,8 +191,26 @@ def test_a_file_that_is_not_utf_8_is_refused(path: Path, content: bytes) -> None
 @pytest.mark.parametrize(("row", "fields"), [(HIDDEN, 1), (f"1,2,{HIDDEN}", 3)])
 def test_a_ragged_row_is_refused_by_its_number(path: Path, row: str, fields: int) -> None:
     message = refusal(path, f"x,y\n1,2\n{row}\n")
-    assert "Row 3" in message
+    assert "Row 3," in message
     assert f"({fields}) than the header (2)" in message
+
+
+@pytest.mark.parametrize(
+    ("row", "words"),
+    [
+        ("1", "another number of fields"),
+        ('1,"a"b', "text after the closing quote"),
+        ('1,"a', "ends inside a quoted value"),
+    ],
+)
+def test_the_number_of_a_row_does_not_depend_on_the_blocks(
+    path: Path, monkeypatch: pytest.MonkeyPatch, row: str, words: str
+) -> None:
+    for size in range(1, 40):
+        monkeypatch.setattr(_csv, "_BLOCK", size)
+        message = refusal(path, f'x,y\n1,"2\n"\n3,4\r\n5,6\r7,8\n{row}')
+        assert words in message
+        assert re.search("[Rr]ow 6, counted with the header", message)
 
 
 @pytest.mark.parametrize("content", ["x,y\n1,2\n\n3,4\n", "x,y\n,\n\n", "x,y\r\n1,2\r\n\r\n"])
@@ -153,15 +231,32 @@ def test_a_blank_line_is_refused_when_there_are_more_columns(path: Path, content
         'x,y\n,"',
         # With an even number of quotes, because one is literal.
         f'x\na"b\n"{HIDDEN}\n3\n',
+        # In the header, or with fewer fields than it.
+        '"x\n1\n',
+        'x,"y\n1,2\n',
+        'x,"y\r\n1,2\r\n',
+        'x,y\n"1,2\n',
     ],
 )
 def test_a_quote_that_is_still_open_at_the_end_is_refused(path: Path, content: str) -> None:
     assert "ends inside a quoted value" in refusal(path, content)
 
 
-@pytest.mark.parametrize("content", ['"x\n1\n', 'x,"y\n1,2\n', 'x,"y\r\n1,2\r\n', 'x,y\n"1,2\n'])
-def test_an_open_quote_that_pyarrow_refuses_is_named(path: Path, content: str) -> None:
-    assert "a quote that is never closed" in refusal(path, content)
+@pytest.mark.parametrize(
+    ("content", "row"),
+    [
+        (f'a,b\n1,"x\n2,"{HIDDEN}\n3,z\n', 2),
+        (f'x\n1\n"big" {HIDDEN}\n', 3),
+        ('x\n"a"b"c\n', 2),
+        ('x\n"a" \n', 2),
+        ('x\n""a"\n', 2),
+        ('"x"y\n1\n', 1),
+    ],
+)
+def test_text_after_a_closing_quote_is_refused(path: Path, content: str, row: int) -> None:
+    message = refusal(path, content)
+    assert "text after the closing quote" in message
+    assert f"Row {row}," in message
 
 
 @pytest.mark.parametrize("end", ["", "\n", "\r\n"])
@@ -174,7 +269,6 @@ def test_an_open_quote_that_pyarrow_refuses_is_named(path: Path, content: str) -
         ('""', ""),
         ('""""', '"'),
         ('"a"""', 'a"'),
-        ('"a"b"c', 'ab"c'),
         ('"\n"', "\n"),
         ('"\r\n"', "\r\n"),
     ],
@@ -189,27 +283,6 @@ def test_a_quote_that_is_closed_or_literal_may_come_last(
     }
 
 
-@given(content=st.text('"\nab', max_size=12))
-def test_an_open_quote_is_found_exactly(
-    tmp_path_factory: pytest.TempPathFactory, content: str
-) -> None:
-    path = tmp_path_factory.mktemp("csv") / "orders.csv"
-    # The state after each character: at the start of a field, inside its quotes, after a quote that
-    # may close them, or in plain text, where a quote is literal.
-    state = "start"
-    for one in content:
-        if state == "quoted":
-            state = "closing" if one == '"' else "quoted"
-        elif one == '"' and state in {"start", "closing"}:
-            state = "quoted"
-        else:
-            state = "start" if one == "\n" else "plain"
-    if state == "quoted":
-        assert "ends inside a quoted value" in refusal(path, f"x\n{content}")
-    else:
-        read(path, f"x\n{content}")
-
-
 def test_a_duplicate_name_is_refused(path: Path) -> None:
     assert '"x"' in refusal(path, "x,y,x\n1,2,3\n")
 
@@ -217,7 +290,13 @@ def test_a_duplicate_name_is_refused(path: Path) -> None:
 def test_a_row_may_be_long_but_not_longer_than_a_block(path: Path) -> None:
     long = "a" * (2 * 1024 * 1024)
     assert read(path, f"x\n1\n{long}\n").column("x").to_pylist() == ["1", long]
-    assert "16 MiB" in refusal(path, f"x\n1\n{'a' * (33 * 1024 * 1024)}\n")
+    message = refusal(path, f"x\n1\n{HIDDEN * (6 * 1024 * 1024)}\n")
+    assert "Row 3," in message
+    assert "longer than 16 MiB" in message
+
+
+def test_a_header_without_a_line_break_is_refused(path: Path) -> None:
+    assert "a header without a line break" in refusal(path, "x,y")
 
 
 # --- Declared types -----------------------------------------------------------------------------
@@ -433,3 +512,17 @@ def test_the_interpreter_ends_after_a_read(path: Path) -> None:
     code = "import sys, icecrown; icecrown.freeze(sys.argv[1], 'x', directory=sys.argv[2])"
     store = path.with_name("store")
     subprocess.run([sys.executable, "-c", code, path, store], check=True, timeout=60)
+
+
+def test_the_interpreter_ends_after_a_refusal(path: Path) -> None:
+    # A thread of pyarrow that still held the file made about every third interpreter hang or abort.
+    path.write_bytes(b"x,y\n1,2,3\n" + b"1,2\n" * (12 * 1024 * 1024))
+    code = (
+        "import sys, icecrown\n"
+        "try: icecrown.freeze(sys.argv[1], 'x', directory=sys.argv[2])\n"
+        "except icecrown.SourceError: print('refused')"
+    )
+    for _ in range(12):
+        command = [sys.executable, "-c", code, str(path), str(path.with_name("store"))]
+        ended = subprocess.run(command, check=True, timeout=60, capture_output=True, text=True)
+        assert ended.stdout == "refused\n"

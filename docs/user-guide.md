@@ -192,9 +192,19 @@ A number column without a declared type is text, and does not match the same col
 
 The format is fixed: UTF-8, with or without a byte-order mark; commas; double quotes, doubled inside a
 quoted value, which may hold line breaks; and a first row with the column names. Read a file of another
-format with pyarrow or pandas, and pass the table. A file is refused with a `SourceError` when it is empty,
-is not UTF-8, names a column twice, ends inside a quoted value, has a row with another number of fields
-than the header, has a row longer than 16 MiB, or has a blank line and more than one column.
+format with pyarrow or pandas, and pass the table. A quote inside a value that does not start with one is
+part of the value.
+
+A file is refused with a `SourceError` when it:
+
+- is empty, or is a header alone without a line break after it;
+- is not UTF-8;
+- names a column twice;
+- has a row with another number of fields than the header, or a blank line and more than one column;
+- has text after the closing quote of a value, as in `"big" one`;
+- ends inside a quoted value.
+
+A row longer than 16 MiB may be refused too.
 
 An empty field is the empty string in a text column, and a missing value in a column declared as another
 type. No other text means a missing value: `NULL` and `NA` are text. A value must denote exactly one value

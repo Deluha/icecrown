@@ -7,7 +7,7 @@ accept more than they should, and some give a wrong value: what they may see is 
 from __future__ import annotations
 
 import decimal
-import io
+import re
 from functools import reduce
 from typing import TYPE_CHECKING, BinaryIO
 
@@ -20,17 +20,27 @@ from icecrown._sources import missing_file
 from icecrown._types import LogicalType, logical_type
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
     from icecrown._sources import Request
 
 _BYTE_ORDER_MARK = b"\xef\xbb\xbf"
-_LONGEST_ROW = 16  # MiB: pyarrow reads blocks of this size, and a row has to fit in one
-# Without threads, for the reason given in `icecrown._frozen`.
-_READ_OPTIONS = csv.ReadOptions(
-    use_threads=False, block_size=_LONGEST_ROW * 1024 * 1024, encoding="utf8"
+_MIB = 1024 * 1024
+_BLOCK = 16 * _MIB  # how much of a file is read at a time
+_LONGEST_ROW = 16 * _MIB  # so that a quote that is never closed does not collect the whole file
+
+# pyarrow accepts text after a closing quote, and a quote that is still open at the end, and changes
+# the value. This matches up to the first such quote, and its group is the last line break outside
+# quotes. A quote inside a value without quotes is only a character.
+#
+# Every repetition is possessive, so a match takes one pass and little memory. The line breaks have
+# to be the last alternative: before 3.11.5, Python loses the end of a possessive group whose last
+# attempt fails late, and this alternative fails at once.
+_QUOTED = rb'"[^"]*+(?:""[^"]*+)*+"'
+_WELL_QUOTED = re.compile(
+    rb"(?:" + _QUOTED + rb'(?![^,\r\n])|[^",\r\n][^,\r\n]*+|,|(\n|\r\n?+))*+',
 )
+_TEXT_AFTER_QUOTE = re.compile(_QUOTED + rb"[^,\r\n]")
 
 _NUMBER = r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
 _DAY = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
@@ -77,8 +87,8 @@ def read(target: Path, request: Request) -> pa.Table:
         # Without the cause, because the message of pyarrow can quote a row.
         msg = (
             f"{target}: The source cannot be read as a CSV file. The usual cause is text that is "
-            "not UTF-8, a quote that is never closed, a header without a line break after it, or "
-            f"a row longer than {_LONGEST_ROW} MiB. Check the path, or write the file again."
+            "not UTF-8, or a header without a line break after it. Check the path, or write the "
+            "file again."
         )
         raise SourceError(msg) from None
     for index, name in enumerate(table.column_names):
@@ -89,100 +99,144 @@ def read(target: Path, request: Request) -> pa.Table:
 
 
 def _read_text(target: Path, file: BinaryIO) -> pa.Table:
-    """Return the table of a file with every column as text."""
-    if not file.read(len(_BYTE_ORDER_MARK) + 1).removeprefix(_BYTE_ORDER_MARK):
+    """Return the table of a file with every column as text.
+
+    pyarrow gets one piece of whole rows after another. When it divides a file itself, it drops the
+    line feed of a CRLF that lies across two of its blocks, also inside a quoted value.
+    """
+    block = file.read(_BLOCK).removeprefix(_BYTE_ORDER_MARK)
+    if not block:
         msg = f"{target}: The file is empty, without even a header row. Write the file again."
         raise SourceError(msg)
+    following = file.read(_BLOCK)
+    tables: list[pa.Table] = []
+    count = 0  # of the rows before the block, with the header
+    while block or following:
+        # The line feed that belongs to a carriage return may come with the next block.
+        size = len(block) - (1 if following and block.endswith(b"\r") else 0)
+        end, sound = _find_rows(block, size)
+        if not following and sound == size:
+            end = size  # the last row needs no line break
+        if end:
+            table = _parse_rows(
+                target, block[:end], tables[0].column_names if tables else None, count
+            )
+            count += len(table) if tables else len(table) + 1
+            tables.append(table)
+            block = block[end:]
+        else:
+            _refuse_unfinished(target, block, sound, count + 1, last=not following)
+            block += following
+            following = file.read(_BLOCK)
+    return pa.concat_tables(tables)
+
+
+def _find_rows(block: bytes, size: int) -> tuple[int, int]:
+    """Return where the last line break outside quotes ends, or 0, and how far the quotes are sound.
+
+    The block starts with a row, and only its first `size` bytes count.
+    """
+    found = _WELL_QUOTED.match(block, 0, size) if b'"' in block else None
+    if found is None:
+        return max(block.rfind(b"\n", 0, size), block.rfind(b"\r", 0, size)) + 1, size
+    return max(found.end(1), 0), found.end()
+
+
+def _refuse_unfinished(target: Path, block: bytes, sound: int, number: int, *, last: bool) -> None:
+    """Refuse a block that starts with a row without an end, unless the next block can end it."""
+    if _TEXT_AFTER_QUOTE.match(block, sound):
+        msg = (
+            f"{target}: Row {number}, counted with the header, has text after the closing quote of "
+            "a value. The usual cause is a quote inside the value that is not doubled, or an "
+            "earlier quote that is never closed. Correct the row, or write the file again."
+        )
+        raise SourceError(msg)
+    if last:
+        msg = (
+            f"{target}: The file ends inside a quoted value, which starts in row {number}, counted "
+            "with the header. The usual cause is a file that was cut short, or a quote at the "
+            "start of a value that is not quoted. Close the quote, or write the file again."
+        )
+        raise SourceError(msg)
+    if len(block) > _LONGEST_ROW:
+        msg = (
+            f"{target}: Row {number}, counted with the header, is longer than "
+            f"{_LONGEST_ROW // _MIB} MiB. The usual cause is a quote that is never closed. Close "
+            "the quote, or read the file with another tool and pass the table."
+        )
+        raise SourceError(msg)
+
+
+def _parse_rows(target: Path, rows: bytes, names: list[str] | None, before: int) -> pa.Table:
+    """Return the table of whole rows, which come after `before` rows of the file.
+
+    Without names, the rows are the first of the file and start with the header.
+    """
     ragged: list[csv.InvalidRow] = []
 
     def refuse(row: csv.InvalidRow) -> str:
         ragged.append(row)
         return "error"
 
-    parsing = csv.ParseOptions(
-        delimiter=",",
-        quote_char='"',
-        double_quote=True,
-        escape_char=False,
-        newlines_in_values=True,
-        ignore_empty_lines=False,
-        invalid_row_handler=refuse,
-    )
-    try:
-        file.seek(0)
-        # pyarrow has no option for the type of every column, so the names have to come first.
-        with csv.open_csv(file, read_options=_READ_OPTIONS, parse_options=parsing) as reader:
-            names = reader.schema.names
-        _refuse_duplicates(target, names)
-        converting = csv.ConvertOptions(
-            check_utf8=True,
-            column_types=dict.fromkeys(names, pa.string()),
-            strings_can_be_null=False,
+    def parse(columns: list[str], *, ignore_empty_lines: bool = False) -> pa.Table:
+        return csv.read_csv(
+            pa.BufferReader(source),
+            # Without threads, for the reason given in `icecrown._frozen`, and in one block.
+            read_options=csv.ReadOptions(
+                use_threads=False, block_size=len(source) + 1, column_names=names, encoding="utf8"
+            ),
+            parse_options=csv.ParseOptions(
+                delimiter=",",
+                quote_char='"',
+                double_quote=True,
+                escape_char=False,
+                newlines_in_values=True,
+                ignore_empty_lines=ignore_empty_lines,
+                invalid_row_handler=refuse,
+            ),
+            convert_options=csv.ConvertOptions(
+                check_utf8=True,
+                column_types=dict.fromkeys(columns, pa.string()),
+                strings_can_be_null=False,
+            ),
         )
 
-        def parse(source: BinaryIO) -> pa.Table:
-            source.seek(0)
-            return csv.read_csv(
-                source,
-                read_options=_READ_OPTIONS,
-                parse_options=parsing,
-                convert_options=converting,
-            )
-
-        table = parse(file)
-        if _ends_in_quotes(file, table, parse):
-            msg = (
-                f"{target}: The file ends inside a quoted value, so the rows after the opening "
-                "quote would become a part of that value. The usual cause is a file that was cut "
-                "short, or a quote at the start of a value that is not quoted. Close the quote, or "
-                "write the file again."
-            )
-            raise SourceError(msg)
-        if len(names) > 1 and _has_empty_row(table):
-            # pyarrow makes a blank line a row of empty fields, like a line of commas alone. Only
-            # the blank one is gone when it skips empty lines.
-            parsing.ignore_empty_lines = True
-            if len(parse(file)) < len(table):
-                msg = (
-                    f"{target}: The file has a blank line, which is a row with one field, and the "
-                    f"header has {len(names)}. Remove the line."
-                )
-                raise SourceError(msg)
+    # A copy that belongs to pyarrow. A thread of its reader can be the last to release the source,
+    # and if that is an object of Python, the interpreter aborts or hangs at exit.
+    copy = pa.BufferOutputStream()
+    copy.write(_BYTE_ORDER_MARK)  # pyarrow skips one, and the first value may start with another
+    copy.write(rows)
+    source = copy.getvalue()
+    try:
+        # pyarrow has no option for the type of every column, so the names have to come first.
+        columns = names or parse([]).column_names
+        if not names:
+            _refuse_duplicates(target, columns)
+        table = parse(columns)
     except pa.ArrowInvalid:
         if not ragged:
             raise
         row = ragged[0]
         msg = (
-            f"{target}: Row {row.number}, counted with the header, has another number of fields "
-            f"({row.actual_columns}) than the header ({row.expected_columns}). The usual cause is "
-            "a comma or a quote in a value that is not quoted, a quote that is never closed, or "
-            "another delimiter. Correct the row, or write the file again."
+            f"{target}: Row {before + row.number}, counted with the header, has another number of "
+            f"fields ({row.actual_columns}) than the header ({row.expected_columns}). The usual "
+            "cause is a comma or a quote in a value that is not quoted, a quote that is never "
+            "closed, or another delimiter. Correct the row, or write the file again."
         )
         raise SourceError(msg) from None
+    # pyarrow makes a blank line a row of empty fields, like a line of commas alone. Only the blank
+    # one is gone when it skips empty lines.
+    if (
+        len(columns) > 1
+        and _has_empty_row(table)
+        and len(parse(columns, ignore_empty_lines=True)) < len(table)
+    ):
+        msg = (
+            f"{target}: The file has a blank line, which is a row with one field, and the header "
+            f"has {len(columns)}. Remove the line."
+        )
+        raise SourceError(msg)
     return table
-
-
-def _ends_in_quotes(file: BinaryIO, table: pa.Table, parse: Callable[[BinaryIO], pa.Table]) -> bool:
-    """Return whether the last quote of a file is still open, which pyarrow accepts."""
-    if not len(table):
-        return False  # pyarrow refuses a header with an open quote
-    last = table.column(table.num_columns - 1)[-1].as_py()
-    # An open value is all that follows its quote. Few other files end like that, so few are read
-    # a second time.
-    tail = ('"' + last.replace('"', '""')).encode()
-    start = file.seek(0, io.SEEK_END) - len(tail)
-    if start < 0:
-        return False
-    file.seek(start)
-    if file.read() != tail:
-        return False
-    # One more quote closes an open value and changes nothing. Anywhere else it is a character more,
-    # or starts a value.
-    file.seek(0)
-    try:
-        return bool(parse(io.BytesIO(file.read() + b'"')).equals(table))
-    except pa.ArrowInvalid:
-        return False
 
 
 def _refuse_duplicates(target: Path, names: list[str]) -> None:
