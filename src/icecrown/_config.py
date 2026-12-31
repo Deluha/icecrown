@@ -90,7 +90,8 @@ def load_config(path: Path) -> Config:
 
     top = Node(_read_toml(path), "", invalid)
     top.refuse_unknown_keys(["snapshots"])
-    declared = top.child("snapshots").children()
+    given = top.children()
+    declared = given["snapshots"].children() if "snapshots" in given else {}
     return Config(
         snapshots=tuple(_read_snapshot(path, name, node) for name, node in declared.items()),
         directory=path.parent / ".icecrown",

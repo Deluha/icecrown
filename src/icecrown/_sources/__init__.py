@@ -168,6 +168,26 @@ def parse_reference(reference: str | os.PathLike[str], folder: Path) -> tuple[Ad
     return adapter, path
 
 
+def anchor_reference(reference: str, folder: Path) -> str | Path:
+    """Return a reference whose relative path starts at a folder, for `read_table`.
+
+    Args:
+        reference: The reference, as a string.
+        folder: Where a relative path in it starts.
+
+    Raises:
+        ConfigError: As for `parse_reference`.
+    """
+    adapter, target = parse_reference(reference, folder)
+    if isinstance(target, str):
+        return reference
+    if target.suffix.lower() == adapter.suffix:
+        return target
+    # Only the name of the source says how to read this one, and a path object cannot hold it.
+    name = next(name for name, known in ADAPTERS.items() if known is adapter)
+    return f"{name}:{target}"
+
+
 def missing_file(target: Path) -> SourceError:
     """Return the error of an adapter whose file does not exist."""
     return SourceError(

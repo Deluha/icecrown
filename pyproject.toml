@@ -34,6 +34,9 @@ dependencies = ["pyarrow>=18.0.0"]
 pandas = ["pandas>=2.2.2"]
 sql = ["sqlalchemy>=2.0"]
 
+[project.scripts]
+icecrown = "icecrown.__main__:main"
+
 [project.urls]
 Homepage = "https://github.com/Deluha/icecrown"
 Source = "https://github.com/Deluha/icecrown"

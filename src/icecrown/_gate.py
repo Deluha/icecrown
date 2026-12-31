@@ -10,6 +10,7 @@ import pyarrow as pa
 
 from icecrown._errors import OptionError
 from icecrown._frozen import delete_copy, write_copy
+from icecrown._messages import bounded, counted, printable
 from icecrown._soul import CaptureOptions, Column, Soul, capture, require_bool
 from icecrown._sources import Request, read_table
 from icecrown._store import frozen_path, read_baseline, refuse_existing, write_baseline
@@ -61,10 +62,12 @@ class VerifyResult:
     def __str__(self) -> str:
         """Return the report: one line for the outcome, then one for each kind of difference.
 
-        An unprintable character, such as a line break in a column name, is escaped.
+        Each kind names at most ten columns, and at most ten notes follow, with a count of the
+        rest; the attributes hold them all. An unprintable character, such as a line break in a
+        column name, is escaped.
         """
         count, frozen = self.actual.row_count, self.baseline.row_count
-        rows = f"{count} row" if count == 1 else f"{count} rows"
+        rows = counted(count, "row")
         if self.matches:
             lines = [f"{self.baseline.name}: match. {rows}."]
         else:
@@ -81,10 +84,12 @@ class VerifyResult:
             ],
             "unfit": self.unfit_columns,
         }
-        lines += [f"  {kind}: {', '.join(names)}" for kind, names in found.items() if names]
-        lines += [f"  note: {note}" for note in self.notes]
+        lines += [
+            f"  {kind}: {', '.join(bounded(names))}" for kind, names in found.items() if names
+        ]
+        lines += [f"  note: {note}" for note in bounded(self.notes)]
         # Else a column name could forge a line of the report.
-        return "\n".join(_printable(line) for line in lines)
+        return "\n".join(printable(line) for line in lines)
 
 
 def freeze(  # noqa: PLR0913  # the capture options, by keyword
@@ -223,7 +228,7 @@ def accept(  # noqa: PLR0913  # the capture options, by keyword
         index=index,
     )
     if column_fingerprints is None:
-        column_fingerprints = _has_column_fingerprints(baseline)
+        column_fingerprints = has_column_fingerprints(baseline)
     if frozen_copy is None:
         frozen_copy = frozen_path(folder, name).exists()
     return _record(
@@ -347,7 +352,7 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
         arrived,
         name,
         options,
-        column_fingerprints=_has_column_fingerprints(baseline),
+        column_fingerprints=has_column_fingerprints(baseline),
         keep_unfit=True,
     )
     return _compare(baseline, captured.soul, captured.unfit, arrived.schema)
@@ -360,7 +365,8 @@ def _given_options(schema: pa.Schema | None, **others: object) -> dict[str, obje
     return {option: value for option, value in arguments.items() if value is not None}
 
 
-def _has_column_fingerprints(baseline: Soul) -> bool:
+def has_column_fingerprints(baseline: Soul) -> bool:
+    """Return whether a baseline has the fingerprint of each column."""
     # Without columns the file does not say, and the default of `freeze` applies.
     return not baseline.columns or any(column.fingerprint for column in baseline.columns)
 
@@ -494,10 +500,3 @@ def _column_notes(
 
 def _by_name(soul: Soul) -> dict[str, Column]:
     return {column.name: column for column in soul.columns}
-
-
-def _printable(line: str) -> str:
-    return "".join(
-        character if character.isprintable() else character.encode("unicode_escape").decode()
-        for character in line
-    )

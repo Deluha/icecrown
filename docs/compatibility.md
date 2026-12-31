@@ -7,7 +7,8 @@ announced.
 
 - The names listed in `icecrown.__all__`, with their documented signatures and behaviour.
 - The exception hierarchy: `IcecrownError` and its documented subclasses.
-- The `icecrown` command: its commands, flags and exit codes.
+- The `icecrown` [command](user-guide.md#the-command): its commands, flags and
+  [exit codes](user-guide.md#exit-codes).
 - The pytest plugin: the `frostmourne` fixture and the plugin's command-line options.
 - The `icecrown.toml` configuration schema.
 - What a [reference](user-guide.md#references) means, and the Arrow type that each
@@ -17,8 +18,7 @@ announced.
 - The fingerprint specification ([reference](reference/fingerprint-spec.md)).
 - The JSON report schema.
 
-The command, the pytest plugin and the JSON report do not exist yet, and only the command will read
-`icecrown.toml`; each is public from the release that ships it.
+The pytest plugin and the JSON report do not exist yet; each is public from the release that ships it.
 
 Everything else is private and may change in any release: every module or name that starts with an
 underscore, the wording and layout of console output and Markdown reports, and the banner.

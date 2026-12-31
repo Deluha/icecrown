@@ -1,8 +1,7 @@
 # User guide
 
 ```{note}
-This guide grows with each phase of the roadmap. It will also cover verifying in CI and
-reading a diff.
+This guide grows with each phase of the roadmap. It will also cover reading a diff.
 ```
 
 ## Installation
@@ -112,8 +111,9 @@ values in version control; the [store format](reference/store-format.md#frozen-c
 
 ### The result
 
-Drift is a result, not an exception. The result is true when the table matches, `str(result)` is the
-report above, and these attributes hold its parts:
+Drift is a result, not an exception. The result is true when the table matches, and `str(result)` is the
+report above. The report names at most ten columns of each kind and gives at most ten notes, with a count
+of the rest. These attributes hold everything:
 
 | Attribute | Holds |
 |---|---|
@@ -262,7 +262,7 @@ in a query file, for example to text. Three things can surprise:
 
 ### The configuration file
 
-`icecrown.toml` declares each snapshot once, for the `icecrown` command. The command is not there yet, and
+`icecrown.toml` declares each snapshot once, for the [`icecrown` command](#the-command). The Python functions
 `freeze`, `verify` and `accept` do not read the file.
 
 ```toml
@@ -296,8 +296,67 @@ with the same defaults:
 - `index` is not a key, because a reference is never a DataFrame.
 
 The file is the whole declaration: an option that it leaves out has its default, whatever the baseline
-recorded. An unknown key, a value of another type or an invalid name is a `ConfigError` that says where it
+recorded. When the two disagree, `icecrown verify` is an error until you correct the file or run
+`icecrown accept`. Two keys are not compared, because a baseline does not record them: `url_env`, and
+`frozen_copy`, whose change takes effect at the next `icecrown accept`. An unknown key, a value of another type or an invalid name is a `ConfigError` that says where it
 is, such as `snapshots.ledger.rounding.balance`. The baselines are in `.icecrown/`, beside the file.
+
+### The command
+
+`icecrown` does the same from a shell or a CI job, for the snapshots that
+[`icecrown.toml`](#the-configuration-file) declares:
+
+| Command | Does |
+|---|---|
+| `icecrown freeze NAME` | Records the baseline of a snapshot that has none |
+| `icecrown verify NAME` | Compares the data with the baseline |
+| `icecrown accept NAME` | Replaces the baseline with one of the current data, and with the options that the file declares now |
+| `icecrown status` | Lists the declared snapshots and whether each has a baseline, without reading any data |
+| `icecrown --version` | Prints the version |
+
+```console
+$ icecrown status
+orders: no baseline
+$ icecrown freeze orders
+orders: frozen. 1200 rows, 3 columns.
+  baseline: .icecrown/snapshots/orders.json
+$ icecrown verify orders
+orders: drift. 1200 rows, as in the baseline.
+  changed: amount
+$ icecrown accept orders
+orders: accepted. 1200 rows, 3 columns.
+  baseline: .icecrown/snapshots/orders.json
+```
+
+The first four take two flags, after the name of the command:
+
+- `--config PATH` names the configuration file. The default is `icecrown.toml` in the working directory.
+- `--quiet`, or `-q`, writes nothing but errors, so drift shows in the exit code alone.
+
+There is no flag for a URL or a query, because both would end up in the history of the shell and in CI logs.
+Reports go to standard output and errors to standard error. An interactive terminal also shows a banner of
+one line, unless `NO_COLOR` is set. `python -m icecrown` is the same command.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The data matches, or the command did what it was asked to |
+| 1 | Drift |
+| 2 | A mistake in the arguments, in `icecrown.toml` or in an option, a baseline that cannot be used, or a file that the system refuses to read or write, such as one in the store folder |
+| 3 | The snapshot has no baseline |
+| 4 | The source cannot be read, or holds data that cannot be fingerprinted |
+| 5 | An unexpected internal error. Its text is not shown, because it can hold a value; please report it |
+| 130 | Interrupted with Ctrl+C |
+
+A failure while Python starts or imports the package, such as a broken installation of pyarrow, happens
+before the command can catch it, and Python then exits with 1 too. A CI job that must tell drift from a
+broken installation runs `icecrown --version` first:
+
+```bash
+icecrown --version || exit 5
+icecrown verify orders
+```
 
 ### DataFrames
 

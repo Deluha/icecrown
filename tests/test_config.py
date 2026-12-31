@@ -167,7 +167,6 @@ def test_the_error_of_the_parser_is_dropped(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("text", "problem"),
     [
-        ("", 'the top level lacks the key "snapshots"'),
         (f"store = 1\n{CSV}", "store is not a key"),
         ("snapshots = 1", "snapshots must be an object"),
         ('[[snapshots.orders]]\nsource = "a.csv"', "snapshots.orders must be an object"),
