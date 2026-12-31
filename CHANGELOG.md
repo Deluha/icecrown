@@ -32,7 +32,7 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   [`icecrown.toml`](docs/user-guide.md#the-configuration-file), which declares the snapshots for the
   command; the [`icecrown` command](docs/user-guide.md#the-command), with `freeze`, `verify`, `accept` and
   `status`, and an [exit code](docs/user-guide.md#exit-codes) for each kind of outcome; and the exceptions
-  `ConfigError` and `SourceError`. The text of a `VerifyResult` names at most ten columns of each kind and
-  gives at most ten notes.
+  `ConfigError` and `SourceError`. The text of a `VerifyResult` names at most ten columns of each kind,
+  gives at most ten notes, and shortens a name or a note of more than 300 characters.
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main

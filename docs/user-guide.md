@@ -61,6 +61,8 @@ It takes the arguments of `freeze`, and returns what it recorded. An option that
   column. `rounding={}` and `schema=pyarrow.schema([])` clear theirs.
 - `frozen_copy` is kept when the store folder holds a copy, which is then replaced as well. The baseline
   does not say whether there was one, so in a clone without the copy, give `frozen_copy=True` to write it.
+  `frozen_copy=False` deletes the copy once the new baseline is written. If that call is interrupted, repeat
+  it, because a copy left behind counts as one to keep.
 - `url_env` is not recorded, so give it each time if the variable is not `ICECROWN_DB_URL`.
 
 When the new table no longer has a column that the recorded `schema` or `rounding` names, `accept` raises an
@@ -113,7 +115,8 @@ values in version control; the [store format](reference/store-format.md#frozen-c
 
 Drift is a result, not an exception. The result is true when the table matches, and `str(result)` is the
 report above. The report names at most ten columns of each kind and gives at most ten notes, with a count
-of the rest. These attributes hold everything:
+of the rest, and leaves out the middle of a name or a note of more than 300 characters. These attributes
+hold everything:
 
 | Attribute | Holds |
 |---|---|

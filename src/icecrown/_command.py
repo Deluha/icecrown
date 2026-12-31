@@ -97,8 +97,8 @@ def run_gate(command: str, path: Path, name: str) -> Outcome:
             return GATE[command](config, snapshot)
     declared = ", ".join(bounded([one.name for one in config.snapshots])) or "none"
     msg = (
-        f'{path}: There is no snapshot "{without_urls(name)}". Correct the name, or declare the '
-        f"snapshot in the file. The declared ones are: {declared}."
+        f'{path}: There is no snapshot "{name}". Correct the name, or declare the snapshot in the '
+        f"file. The declared ones are: {declared}."
     )
     raise ConfigError(msg)
 
@@ -107,7 +107,8 @@ def explain(err: Exception) -> tuple[ExitCode, str]:
     """Return the exit code of an error, and the message to show for it."""
     code = next((code for kind, code in _CODES if isinstance(err, kind)), ExitCode.INTERNAL)
     if isinstance(err, IcecrownError):
-        return code, str(err)
+        # A URL may have been given as the path of the file, or as a name or a key in it.
+        return code, without_urls(str(err))
     if isinstance(err, OSError):
         # Every adapter wraps its own, so this comes from the store or from the output.
         place = "" if err.filename is None else f"{err.filename}: "

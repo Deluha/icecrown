@@ -123,22 +123,18 @@ def test_freezing_without_a_copy_deletes_one_that_was_left(store: Path) -> None:
     assert not (store / "frozen" / "orders.parquet").exists()
 
 
-@pytest.mark.parametrize("frozen_copy", [False, True])
-def test_the_baseline_is_written_last(
-    store: Path, monkeypatch: pytest.MonkeyPatch, frozen_copy: bool
+def interrupt(*_: object) -> NoReturn:
+    raise KeyboardInterrupt
+
+
+def test_a_copy_is_written_before_its_baseline(
+    store: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    freeze(ORDERS, "orders", frozen_copy=True, directory=store)
-    (store / "snapshots" / "orders.json").unlink()
-
-    def fail(*_: object) -> NoReturn:
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr("icecrown._gate.write_baseline", fail)
+    monkeypatch.setattr("icecrown._gate.write_baseline", interrupt)
     with pytest.raises(KeyboardInterrupt):
-        freeze(ORDERS.slice(1), "orders", frozen_copy=frozen_copy, directory=store)
+        freeze(ORDERS, "orders", frozen_copy=True, directory=store)
     assert not (store / "snapshots" / "orders.json").exists()
-    copy = store / "frozen" / "orders.parquet"
-    assert copy.exists() == frozen_copy
+    assert (store / "frozen" / "orders.parquet").exists()
 
 
 def test_an_existing_baseline_is_refused_before_the_table_is_read(store: Path) -> None:
@@ -407,27 +403,51 @@ def test_accept_writes_a_copy_when_asked(store: Path) -> None:
     assert read_copy(store, soul).equals(CHANGED)
 
 
-@pytest.mark.parametrize("frozen_copy", [None, False])
 def test_an_interrupted_accept_pairs_no_baseline_with_another_copy(
-    store: Path, monkeypatch: pytest.MonkeyPatch, frozen_copy: bool | None
+    store: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     before = freeze(ORDERS, "orders", frozen_copy=True, directory=store)
-
-    def fail(*_: object) -> NoReturn:
-        raise KeyboardInterrupt
-
     with monkeypatch.context() as patch:
-        patch.setattr("icecrown._gate.write_baseline", fail)
+        patch.setattr("icecrown._gate.write_baseline", interrupt)
         with pytest.raises(KeyboardInterrupt):
-            accept(CHANGED, "orders", frozen_copy=frozen_copy, directory=store)
+            accept(CHANGED, "orders", directory=store)
     assert read_baseline(store, "orders") == before
-    said = "No frozen copy" if frozen_copy is False else "does not belong to the baseline"
-    with pytest.raises(FrozenCopyError, match=said):
+    with pytest.raises(FrozenCopyError, match="does not belong to the baseline"):
         read_copy(store, before)
     # The same call again completes what was interrupted.
-    soul = accept(CHANGED, "orders", frozen_copy=frozen_copy, directory=store)
-    if frozen_copy is None:
-        assert read_copy(store, soul).equals(CHANGED)
+    soul = accept(CHANGED, "orders", directory=store)
+    assert read_copy(store, soul).equals(CHANGED)
+
+
+def test_an_accept_without_a_copy_keeps_the_old_one_until_the_baseline_is_written(
+    store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = freeze(ORDERS, "orders", frozen_copy=True, directory=store)
+    with monkeypatch.context() as patch:
+        patch.setattr("icecrown._gate.write_baseline", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            accept(CHANGED, "orders", frozen_copy=False, directory=store)
+    assert read_baseline(store, "orders") == before
+    assert read_copy(store, before).equals(ORDERS)
+
+
+def test_an_accept_interrupted_before_it_deletes_the_copy(
+    store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    freeze(ORDERS, "orders", frozen_copy=True, directory=store)
+    with monkeypatch.context() as patch:
+        patch.setattr("icecrown._gate.delete_copy", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            accept(CHANGED, "orders", frozen_copy=False, directory=store)
+    soul = read_baseline(store, "orders")
+    assert verify(CHANGED, "orders", directory=store)
+    with pytest.raises(FrozenCopyError, match="does not belong to the baseline"):
+        read_copy(store, soul)
+    # Without the argument, the copy left behind counts as one to keep, and is made to fit.
+    assert read_copy(store, accept(CHANGED, "orders", directory=store)).equals(CHANGED)
+    # The same call again completes what was interrupted.
+    accept(CHANGED, "orders", frozen_copy=False, directory=store)
+    assert not (store / "frozen" / "orders.parquet").exists()
 
 
 def test_accept_without_a_baseline_is_refused(store: Path) -> None:
@@ -757,6 +777,19 @@ def test_a_printable_name_is_reported_as_it_is(store: Path) -> None:
     name = "größe der Ware, 数量 \\n"
     result = compare(store, pa.table({name: [1]}), pa.table({name: [2]}))
     assert str(result).endswith(f"\n  changed: {name}")
+
+
+def test_a_long_name_is_shortened_in_the_report_alone(store: Path) -> None:
+    longest, name = "n" * 300, "a" * 200_000 + "z"
+    before = pa.table({longest: [1], name: [1]})
+    after = pa.table({longest: [2], name: pa.array([2], pa.int32())})
+    result = compare(store, before, after, schema=pa.schema({name: pa.float64()}))
+    assert result.changed_columns == (longest, name)
+    _, changed, note = str(result).splitlines()
+    assert changed == f"  changed: {longest}, {'a' * 147}[...]{'a' * 146}z"
+    # What a note says of the column stays.
+    assert len(note) < 320
+    assert note.endswith("z arrived as integer, and the schema makes it float")
 
 
 # --- Verifying: the notes -----------------------------------------------------------------------

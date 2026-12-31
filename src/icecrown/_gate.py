@@ -63,8 +63,8 @@ class VerifyResult:
         """Return the report: one line for the outcome, then one for each kind of difference.
 
         Each kind names at most ten columns, and at most ten notes follow, with a count of the
-        rest; the attributes hold them all. An unprintable character, such as a line break in a
-        column name, is escaped.
+        rest. A name or a note of more than 300 characters loses its middle. The attributes hold
+        everything. An unprintable character, such as a line break in a column name, is escaped.
         """
         count, frozen = self.actual.row_count, self.baseline.row_count
         rows = counted(count, "row")
@@ -279,13 +279,15 @@ def _record(  # noqa: PLR0913  # what `freeze` and `accept` share, by keyword
                 "without that column, or declare the column as a float in the schema."
             )
             raise OptionError(msg)
+    # An unwanted copy goes last, because the earlier baseline needs it until the new one is there.
+    # So an interruption leaves at most the copy of another baseline. `read_copy` refuses it unless
+    # the fingerprints are equal, but a later `accept` that is not told whether to keep a copy finds
+    # it and writes a new one in its place.
     if frozen_copy:
         write_copy(folder, captured)
-    else:
-        delete_copy(folder, name)
-    # Last, so that an interruption leaves at most a copy without its baseline. Beside the earlier
-    # baseline, `read_copy` refuses a copy whose fingerprint is not the recorded one.
     write_baseline(folder, captured.soul)
+    if not frozen_copy:
+        delete_copy(folder, name)
     return captured.soul
 
 

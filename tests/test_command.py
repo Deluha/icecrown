@@ -241,12 +241,56 @@ def test_a_usage_error(run: Any, arguments: Sequence[str]) -> None:
         ["verify", "--url", URL, "orders"],
         ["verify", "orders", f"--url={URL}"],
         ["verify", URL],
+        ["verify", URL.replace(SECRET, f"a b@{SECRET}")],
+        ["verify", "orders", "--config", URL],
+        ["status", f"--config={URL}"],
+        ["status", "--config", f"{URL}/{'x' * 300}"],  # the system refuses so long a name
     ],
 )
 def test_a_url_in_the_arguments_is_not_shown(run: Any, arguments: Sequence[str]) -> None:
     code, out, err = run(*arguments)
     assert (code, out) == (2, "")
     assert SECRET not in err
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'[snapshots."{URL}"]\nsource = "orders.csv"\n',
+        f'"{URL}" = 1\n',
+        f'{ORDERS}"{URL}" = 1\n',
+        f'{ORDERS}schema = {{ "{URL}" = "int" }}\n',
+        f'{ORDERS}schema = {{ id = "{URL}" }}\n',
+    ],
+)
+def test_a_url_in_the_file_is_not_shown(run: Any, text: str) -> None:
+    declare(text)
+    code, out, err = run("status")
+    assert (code, out) == (2, "")
+    assert err.startswith("icecrown: error: icecrown.toml: ")
+    assert "(a URL, not shown)" in err
+    assert SECRET not in err
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        (
+            r"There is no file postgresql:\user:x@host\shop, so",
+            "There is no file (a URL, not shown) so",
+        ),
+        (r"C:\data\icecrown.toml: Correct it", r"C:\data\icecrown.toml: Correct it"),
+        ("C:/data/icecrown.toml: Correct it", "C:/data/icecrown.toml: Correct it"),
+        ("a:b, c: /d and me@host", "a:b, c: /d and me@host"),
+    ],
+)
+def test_what_counts_as_a_url(text: str, shown: str) -> None:
+    assert _messages.without_urls(text) == shown
+
+
+def test_a_long_text_is_searched_for_a_url_in_one_pass() -> None:
+    text = "x" * 1_000_000  # a search from every character would take minutes
+    assert _messages.without_urls(text) == text
 
 
 def test_an_unknown_name(run: Any) -> None:
@@ -386,6 +430,16 @@ def test_closed_streams(monkeypatch: pytest.MonkeyPatch) -> None:
 
 SCRIPT = [str(Path(sysconfig.get_path("scripts")) / "icecrown")]
 MODULE = [sys.executable, "-m", "icecrown"]
+FULL = Path("/dev/full")
+needs_full = pytest.mark.skipif(not FULL.exists(), reason="only Linux has this device")
+
+
+def start(*arguments: str, unbuffered: bool = False, **streams: Any) -> Any:
+    """Run the command in a process that buffers its output, whatever this one was told."""
+    environment = {name: text for name, text in os.environ.items() if name != "PYTHONUNBUFFERED"}
+    if unbuffered:
+        environment["PYTHONUNBUFFERED"] = "1"
+    return subprocess.run([*MODULE, *arguments], env=environment, check=False, **streams)
 
 
 @pytest.mark.parametrize("command", [SCRIPT, MODULE])
@@ -418,18 +472,46 @@ def test_a_closed_pipe_leaves_the_exit_code(run: Any, arguments: list[str], code
     reader, writer = os.pipe()
     os.close(reader)
     try:
-        done = subprocess.run(
-            [*MODULE, *arguments], stdout=writer, stderr=subprocess.PIPE, check=False
-        )
+        done = start(*arguments, stdout=writer, stderr=subprocess.PIPE)
     finally:
         os.close(writer)
     assert (done.returncode, done.stderr) == (code, b"")
 
 
-@pytest.mark.skipif(not Path("/dev/full").exists(), reason="only Linux has this device")
-def test_an_output_that_cannot_be_written() -> None:
-    with Path("/dev/full").open("wb") as full:
-        done = subprocess.run([*MODULE, "status"], stdout=full, stderr=subprocess.PIPE, check=False)
+@pytest.mark.parametrize(
+    ("arguments", "code"),
+    [
+        (["thaw"], 2),
+        (["verify", "unknown"], 2),
+        (["verify", "orders"], 3),
+        (["freeze", "gone"], 4),
+    ],
+)
+def test_errors_that_nobody_reads_leave_the_exit_code(arguments: list[str], code: int) -> None:
+    declare(f'{ORDERS}[snapshots.gone]\nsource = "gone.csv"\n')
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        assert start(*arguments, stderr=writer).returncode == code
+    finally:
+        os.close(writer)
+    if FULL.exists():
+        with FULL.open("wb") as full:
+            assert start(*arguments, stderr=full).returncode == code
+
+
+@needs_full
+def test_no_stream_that_can_be_written() -> None:
+    with FULL.open("wb") as full:
+        assert start("--version", stdout=full, stderr=full).returncode == 2
+
+
+@needs_full
+@pytest.mark.parametrize("unbuffered", [False, True])
+@pytest.mark.parametrize("argument", ["status", "--version", "--help"])
+def test_an_output_that_cannot_be_written(argument: str, unbuffered: bool) -> None:
+    with FULL.open("wb") as full:
+        done = start(argument, unbuffered=unbuffered, stdout=full, stderr=subprocess.PIPE)
     assert done.returncode == 2
     assert done.stderr.startswith(b"icecrown: error: The system refused to read or write a file")
     assert done.stderr.count(b"\n") == 1

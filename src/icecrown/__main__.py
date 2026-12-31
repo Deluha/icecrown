@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, NoReturn
 
 from icecrown import __version__
 from icecrown._command import GATE, ExitCode, explain, run_gate, run_status
-from icecrown._messages import banner, fail, flush, printable, say, without_urls
+from icecrown._messages import banner, fail, printable, say, show, without_urls
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -29,10 +29,9 @@ class _Parser(argparse.ArgumentParser):
         """Exit with a usage error that shows no URL and no control character."""
         super().error(printable(without_urls(message)))
 
-    def exit(self, status: int = 0, message: str | None = None) -> NoReturn:
-        """Exit after the help or the version is written, whoever reads it."""
-        flush()
-        super().exit(status, message)
+    def _print_message(self, message: str, file: object = None) -> None:
+        """Write the help, the version or a usage error, where argparse ignores a failure."""
+        show(message, file)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -41,8 +40,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     Args:
         argv: The arguments, or None for those of the process.
     """
-    args = _parser().parse_args(argv)
     try:
+        args = _parser().parse_args(argv)
         if not args.quiet:
             banner(__version__)
         if args.command == "status":
