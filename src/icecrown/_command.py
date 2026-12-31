@@ -15,8 +15,10 @@ from icecrown._errors import (
     SourceError,
     UnsupportedDataError,
 )
+from icecrown._findings import Severity
 from icecrown._gate import accept, freeze, has_column_fingerprints, verify
 from icecrown._messages import bounded, counted, without_urls
+from icecrown._schema_diff import diff_schema
 from icecrown._soul import CaptureOptions
 from icecrown._sources import anchor_reference
 from icecrown._store import baseline_path, read_baseline
@@ -91,10 +93,41 @@ def run_gate(command: str, path: Path, name: str) -> Outcome:
             not valid or does not declare the snapshot, and an `OptionError` if `verify` finds
             that the file and the baseline disagree.
     """
+    return GATE[command](*_declared(path, name))
+
+
+def run_diff(path: Path, before: str, after: str | None, *, strict: bool) -> Outcome:
+    """Compare the schema of a baseline with that of its source, or the schemas of two references.
+
+    Args:
+        path: The path of the configuration file, which two references do not need.
+        before: The name of a declared snapshot, or the first reference.
+        after: The second reference, relative to the working directory like the first, or None to
+            compare a snapshot.
+        strict: Whether a warning counts as drift too.
+
+    Raises:
+        IcecrownError: As `diff_schema` does, and for a snapshot also as `run_gate` does.
+    """
+    if after is None:
+        config, snapshot = _declared(path, before)
+        baseline = _read_baseline(config, snapshot)
+        _refuse_disagreement(snapshot, baseline)
+        source = anchor_reference(snapshot.source, snapshot.folder)
+        diff = diff_schema(baseline, source, url_env=snapshot.url_env)
+    else:
+        diff = diff_schema(before, after)
+    warned = any(finding.severity is Severity.WARNING for finding in diff.findings)
+    code = ExitCode.MATCH if diff and not (strict and warned) else ExitCode.DRIFT
+    return Outcome(code, tuple(str(diff).split("\n")))
+
+
+def _declared(path: Path, name: str) -> tuple[Config, Snapshot]:
+    """Return what a file declares, and the snapshot of that name in it."""
     config = load_config(path)
     for snapshot in config.snapshots:
         if snapshot.name == name:
-            return GATE[command](config, snapshot)
+            return config, snapshot
     declared = ", ".join(bounded([one.name for one in config.snapshots])) or "none"
     msg = (
         f'{path}: There is no snapshot "{name}". Correct the name, or declare the snapshot in the '

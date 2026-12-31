@@ -102,7 +102,7 @@ def test_a_file_without_snapshots(run: Any, text: str) -> None:
     assert err.endswith("The declared ones are: none.\n")
 
 
-@pytest.mark.parametrize("arguments", [["--help"], ["verify", "--help"]])
+@pytest.mark.parametrize("arguments", [["--help"], ["verify", "--help"], ["diff", "--help"]])
 def test_the_help_is_plain_text(
     run: Any, arguments: Sequence[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -222,6 +222,121 @@ def test_a_database(run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     assert SECRET not in err
 
 
+# --- The schema diff ----------------------------------------------------------------------------
+
+
+@pytest.fixture(params=[False, True], ids=["plain", "color"])
+def color(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the test also where the environment asks for colours, which no report has."""
+    if request.param:
+        monkeypatch.setenv("FORCE_COLOR", "1")
+
+
+@pytest.mark.usefixtures("color")
+@pytest.mark.parametrize(
+    ("after", "report", "code", "strict"),
+    [
+        ("id,amount\n1,2.5\n", "schema: equal.\n", 0, 0),
+        (
+            "id,amount,channel\n1,2.5,web\n",
+            "schema: compatible. 1 warning.\n  added (warning): channel\n",
+            0,
+            1,
+        ),
+        ("id\n1\n", "schema: breaking. 1 breaking change.\n  removed: amount\n", 1, 1),
+    ],
+    ids=["equal", "warning", "breaking"],
+)
+def test_diff_schema_in_both_forms(
+    run: Any, after: str, report: str, code: int, strict: int
+) -> None:
+    write("id,amount\n1,2.5\n", "before.csv")
+    assert run("freeze", "orders")[0] == 0
+    write(after)
+    assert run("diff", "--schema", "orders") == (code, report, "")
+    assert run("diff", "--schema", "orders", "--strict") == (strict, report, "")
+    assert run("diff", "orders", "--schema", "-q", "--strict") == (strict, "", "")
+    # Two references need no configuration file, and do not read one.
+    declare("not TOML")
+    assert run("diff", "--schema", "before.csv", "orders.csv") == (code, report, "")
+    Path("icecrown.toml").unlink()
+    assert run("diff", "--schema", "before.csv", "orders.csv", "--strict") == (strict, report, "")
+    assert run("diff", "--schema", "--quiet", "before.csv", "orders.csv") == (code, "", "")
+
+
+def test_a_note_never_counts_as_drift(run: Any) -> None:
+    declare('[snapshots.orders]\nsource = "orders.parquet"\n')
+    pq.write_table(pa.table({"id": pa.array([1], pa.int32())}), "orders.parquet")
+    assert run("freeze", "orders")[0] == 0
+    pq.write_table(pa.table({"id": [1, None]}), "orders.parquet")
+    report = (
+        "schema: compatible. 2 notes.\n"
+        "  note: id storage was int32, now int64\n"
+        "  note: id holds nulls now, and held none\n"
+    )
+    assert run("diff", "--schema", "orders", "--strict") == (0, report, "")
+
+
+@pytest.mark.usefixtures("color")
+def test_diff_schema_and_its_errors(run: Any) -> None:
+    code, out, err = run("diff", "--schema", "orders")
+    assert (code, out) == (3, "")
+    assert "orders" in err
+    code, out, err = run("diff", "--schema", "gone")
+    assert (code, out) == (2, "")
+    assert 'There is no snapshot "gone"' in err
+    code, out, err = run("diff", "--schema", "orders.csv", "gone.csv")
+    assert (code, out) == (4, "")
+    assert "gone.csv" in err
+    assert run("freeze", "orders")[0] == 0
+    declare(f"{ORDERS}nan_is_null = false\n")
+    code, out, err = run("diff", "--schema", "orders")
+    assert (code, out) == (2, "")
+    assert "nan_is_null" in err
+    declare(ORDERS)
+    Path("orders.csv").unlink()
+    code, out, err = run("diff", "--schema", "orders")
+    assert (code, out) == (4, "")
+
+
+def test_diff_schema_starts_at_the_folder_of_the_file(
+    run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert run("freeze", "orders")[0] == 0
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    given = ("diff", "--schema", "orders", "--config", str(Path("..") / "icecrown.toml"))
+    assert run(*given) == (0, "schema: equal.\n", "")
+
+
+def test_diff_schema_takes_the_variable_of_each_form(
+    run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("sqlalchemy")
+    path = tmp_path / "shop.db"
+    with closing(sqlite3.connect(path)) as connection:
+        connection.executescript("CREATE TABLE sales (id INTEGER); INSERT INTO sales VALUES (1);")
+    declare('[snapshots.sales]\nsource = "sql:sales"\nurl_env = "SHOP_URL"\n')
+    monkeypatch.delenv("ICECROWN_DB_URL", raising=False)
+    monkeypatch.setenv("SHOP_URL", f"sqlite:///{path}")
+    assert run("freeze", "sales")[0] == 0
+    assert run("diff", "--schema", "sales") == (0, "schema: equal.\n", "")
+    code, _, err = run("diff", "--schema", "sql:sales", "sql:sales")
+    assert code == 2
+    assert "ICECROWN_DB_URL is not set" in err
+    monkeypatch.setenv("ICECROWN_DB_URL", f"sqlite:///{path}")
+    assert run("diff", "--schema", "sql:sales", "sql:sales") == (0, "schema: equal.\n", "")
+
+
+def test_a_control_character_in_a_reference_is_escaped(run: Any) -> None:
+    for arguments in (["\x1b[31m.csv", "orders.csv"], ["\x1b[31m"], ["a", "b", "\x1b[31m"]):
+        code, out, err = run("diff", "--schema", *arguments)
+        assert code in {2, 4}
+        assert out == ""
+        assert "\x1b" not in err
+
+
 # --- Errors and exit codes ----------------------------------------------------------------------
 
 
@@ -236,6 +351,12 @@ def test_a_database(run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         ["verify", "orders", "--conf", "icecrown.toml"],
         ["verify", "orders", "--qui"],
         ["--vers"],
+        ["diff", "orders"],
+        ["diff", "a.csv", "b.csv"],
+        ["diff", "--schema"],
+        ["diff", "--schema", "a.csv", "b.csv", "c.csv"],
+        ["diff", "--schema", "a.csv", "b.csv", "--config", "icecrown.toml"],
+        ["verify", "orders", "--strict"],
     ],
 )
 def test_a_usage_error(run: Any, arguments: Sequence[str], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -256,6 +377,11 @@ def test_a_usage_error(run: Any, arguments: Sequence[str], monkeypatch: pytest.M
         ["verify", URL.replace(SECRET, f"a b@{SECRET}")],
         ["verify", "orders", "--config", URL],
         ["status", f"--config={URL}"],
+        ["diff", "--schema", URL],
+        ["diff", "--schema", URL, "orders.csv"],
+        ["diff", "--schema", "orders.csv", URL],
+        ["diff", "--schema", "orders.csv", "orders.csv", URL],
+        ["diff", "--schema", "orders", "--config", URL],
         ["status", "--config", f"{URL}/{'x' * 300}"],  # the system refuses so long a name
     ],
 )

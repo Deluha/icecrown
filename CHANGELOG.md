@@ -34,5 +34,13 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   `status`, and an [exit code](docs/user-guide.md#exit-codes) for each kind of outcome; and the exceptions
   `ConfigError` and `SourceError`. The text of a `VerifyResult` names at most ten columns of each kind,
   gives at most ten notes, and shortens a name or a note of more than 300 characters.
+- Phase 3, Lord Marrowgar: `VerifyResult.findings`, each a [`Finding`](docs/user-guide.md#findings) with its
+  `FindingKind`, its `Severity`, the column, and what was there before and after. The tuples of column names
+  and the notes of a `VerifyResult` are derived from them. `diff_schema` and its `SchemaDiff`
+  [compare the schemas](docs/user-guide.md#compare-two-schemas) of two tables, references or souls: a
+  removed, retyped or unfit column breaks, an added column or another column order is a warning, and another
+  storage type, time zone or decimal scale, or nulls on one side only, is a note. The command does the same
+  with `icecrown diff --schema`, for a snapshot and its source or for two references; a breaking change
+  exits with 1, and with `--strict` a warning does too.
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main

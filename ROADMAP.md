@@ -61,7 +61,7 @@ interactive terminal only; logs, CI output and `--quiet` runs stay plain (*revis
 | Rotface | Rot checks: staleness, null-rate and duplicate growth | later |
 | Professor Putricide | Fault injection: mutate a dataset on purpose to prove the checks catch it | later |
 | Blood-Queen Lana'thel | Lineage: the bloodline from a snapshot back to the inputs and code version that produced it | later |
-| Valithria Dreamwalker | Healing: `thaw` a frozen copy back into a file or table | later |
+| Valithria Dreamwalker | Healing: `thaw` a frozen copy back into a table | Phase 4; back into a source: later |
 | Sindragosa | Cold storage: retention, compaction and a remote store | later |
 
 Project Icecrown is an independent open source project, named after the legendary raid as an homage. It is
@@ -123,8 +123,8 @@ Accepted as proposed (owner, 2026-11-25):
 |---|---|---|
 | 0 — Light's Hammer: foundation and guidance | Merged | [#2](https://github.com/Deluha/icecrown/pull/2) |
 | 1 — Frostmourne: soul capture and the Frozen Throne | Merged | [#10](https://github.com/Deluha/icecrown/pull/10) |
-| 2 — Gunship Battle: sources, the command and the basic gate | In review | [#14](https://github.com/Deluha/icecrown/pull/14) |
-| 3 — Lord Marrowgar: findings and schema diff | Not started | |
+| 2 — Gunship Battle: sources, the command and the basic gate | Merged | [#14](https://github.com/Deluha/icecrown/pull/14) |
+| 3 — Lord Marrowgar: findings and schema diff | In review | [#15](https://github.com/Deluha/icecrown/pull/15) |
 | 4 — Blood Prince Council: row and value diff | Not started | |
 | 5 — Deathbringer Saurfang: the full gate | Not started | |
 | 6 — Lady Deathwhisper: reports | Not started | |
@@ -537,6 +537,46 @@ breaking by default (*proposed*: removed and retyped columns break; added and re
 rename detection (*proposed*: not in v0.1 — a rename reads as one removed and one added column);
 *revised*: warnings exit 0 unless `--strict` is given.
 
+Decided (delegated, 2026-12-31):
+
+- **The finding.** `Finding` has a `kind` and a `severity` (both string enumerations), the `column` it is
+  about or None for the whole table, what was there `before` and `after`, and a `detail`: a sentence for
+  what the other fields cannot say, such as why a column does not fit its declared type. It never holds a
+  cell value or a hash.
+- **Severity.** `breaking`, `warning` or `info`. In a schema diff a removed, retyped or unfit column
+  breaks, an added column and another column order warn, and a change of storage type, time zone, decimal
+  scale or of whether a column holds nulls is information. In `verify` every difference that the
+  fingerprints cover is breaking, because the gate asks for equality; the fingerprints, not the findings,
+  decide whether a table matches.
+- **`verify` on findings.** `VerifyResult` stores `findings`; the tuples of column names and the notes are
+  derived from them. `verify` says nothing of a changed storage type or of nulls, which no fingerprint of
+  the schema covers: `diff --schema` does.
+- **Console layout.** The outcome with a count of each severity, then one line for each kind of change with
+  at most ten columns, then at most ten notes, those of breaking findings first; nothing marks a breaking
+  change, and a warning is marked:
+
+  ```text
+  schema: breaking. 2 breaking changes, 2 warnings, 1 note.
+    added (warning): channel
+    removed: discount
+    retyped: amount (was integer, now float)
+    warning: the columns are in another order
+    note: id storage was int32, now int64
+  ```
+
+  Without a breaking change the outcome is `compatible`, and without any finding `equal`.
+- **API.** `diff_schema(before, after, *, index=None, url_env=None) -> SchemaDiff`. Each side is a soul, a
+  table or a reference. A table beside a soul is captured with the options of that soul, so that both have
+  the same declared types; two tables are captured with the defaults. A `SchemaDiff` has `findings`, is
+  true when none of them breaks, and its text is the report.
+- **Command.** `icecrown diff --schema NAME` compares the baseline of a snapshot with its source, and
+  `icecrown diff --schema BEFORE AFTER` compares two references, relative to the working directory and
+  without reading `icecrown.toml`. Phase 4 keeps both forms and drops the need for `--schema`. A breaking
+  change exits 1, as drift does; a warning exits 1 only with `--strict`, a flag of `diff` alone.
+- **Column order.** A table is reordered when the columns that both sides have are in another order, so an
+  added column alone never reorders. A schema diff says so whatever the option `column_order` is.
+- **Renames.** Not detected: a rename reads as one removed and one added column.
+
 ### Phase 4 — Blood Prince Council: row and value diff
 
 | Commit | Content |
@@ -547,7 +587,9 @@ rename detection (*proposed*: not in v0.1 — a rename reads as one removed and 
 | 4 | Keyless fallback: when no key is declared, the diff reports how many rows appeared and disappeared — counts only. |
 | 5 | `icecrown diff` in two forms — a snapshot against its frozen copy, and any two sources against each other (for CI: the base branch's output against the pull request's) — and the API `diff`. |
 | 6 | A scaled memory test with an assertion in CI, and the full-size case in the opt-in benchmark suite. |
-| 7 | Docs and changelog entry. |
+| 7 | `thaw`: the API function that returns the table of a frozen copy. |
+| 8 | A section of the user guide, "Keeping one state per period". |
+| 9 | Docs and changelog entry. |
 
 Sign-off: how keys and tolerances are declared; tolerance semantics (*proposed*: a value passes when it
 is within the absolute *or* the relative tolerance; NaN equals NaN; null differs from zero; *revised*:
@@ -563,6 +605,20 @@ Decided (owner, 2026-12-23):
   match. In a diff against a frozen copy, two values are equal when they match under the NaN and rounding
   options recorded in the baseline, *or* when the unrounded values are within tolerance. A diff of two
   sources has no baseline, so it uses the defaults unless flags say otherwise.
+
+Decided (owner, 2026-12-31):
+
+- **`thaw` (commit 7).** `thaw(name: str, *, directory: str | os.PathLike[str] = ".icecrown") ->
+  pyarrow.Table` reads the baseline, then the frozen copy with the check that `read_copy` makes, and drops
+  the column `icecrown.row_hash`. The copy is always verified. `thaw` writes nothing, changes no format and
+  raises only errors that exist: `SnapshotNameError`, `BaselineNotFoundError`, `BaselineFormatError` and
+  `FrozenCopyError`. The docs state what the check cannot notice (a change below the declared rounding, and
+  NaN against null when `nan_is_null` is on) and what a copy does not keep (NOT NULL, and the metadata of
+  the fields and the table). Writing the data back to a source stays later.
+- **One state per period (commit 8).** The guide shows `freeze(table, "orders", frozen_copy=True,
+  directory="history/2026-11")`. It warns that a folder that already exists gets no `.gitignore`, so that
+  `git add` stages cell values, and advises `frozen/` in `history/.gitignore`. It says that Icecrown
+  records no time, and that two simultaneous freezes of one new name can both succeed.
 
 ### Phase 5 — Deathbringer Saurfang: the full gate
 
@@ -629,7 +685,16 @@ Decided (owner, 2026-12-23):
 ### After v0.1
 
 Not planned in detail. Candidates, in no agreed order, each a codename from the table above: Valithria
-Dreamwalker (`thaw`), Festergut and Rotface (drift and rot checks that need no row-level baseline),
-Blood-Queen Lana'thel (lineage), Professor Putricide (fault injection), Sindragosa (retention and a
-remote store), and further Gunship sources (polars, DuckDB). The owner picks the v0.2 scope when v0.1
-is tagged.
+Dreamwalker (writing a thawed table back to a source), Festergut and Rotface (drift and rot checks that
+need no row-level baseline), Blood-Queen Lana'thel (lineage), Professor Putricide (fault injection),
+Sindragosa (retention and a remote store), and further Gunship sources (polars, DuckDB). The owner picks
+the v0.2 scope when v0.1 is tagged.
+
+A note for Sindragosa, not a plan: accepted states kept under a label. The hazards to settle first:
+
+- each entry needs one exclusive step that creates it, so that two runs cannot both succeed;
+- a foreign folder among the entries must not hide the good ones;
+- the ignore rule for frozen copies has to apply also when the folder existed before;
+- "the same state" has to be defined, as equal fingerprints or as equal values;
+- a label lengthens every path, and Windows limits their length;
+- a time comes only from the caller, never from the clock.

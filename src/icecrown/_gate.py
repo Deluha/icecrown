@@ -9,9 +9,11 @@ from typing import TYPE_CHECKING
 import pyarrow as pa
 
 from icecrown._errors import OptionError
+from icecrown._findings import Finding, FindingKind, Severity, render, sentence
 from icecrown._frozen import delete_copy, write_copy
-from icecrown._messages import bounded, counted, printable
-from icecrown._soul import CaptureOptions, Column, Soul, capture, require_bool
+from icecrown._messages import counted
+from icecrown._schema_diff import by_name, compare_schemas
+from icecrown._soul import CaptureOptions, Soul, capture, require_bool
 from icecrown._sources import Request, read_table
 from icecrown._store import (
     baseline_path,
@@ -28,38 +30,71 @@ if TYPE_CHECKING:
 
     import pandas as pd
 
-_TIMESTAMPS = {LogicalType.TIMESTAMP.value, LogicalType.TIMESTAMP_AWARE.value}
+# What a schema diff reports and no fingerprint covers.
+_UNCOVERED = {FindingKind.STORAGE, FindingKind.NULLS}
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class VerifyResult:
     """What `verify` found: whether a table matches its baseline, and what moved if it does not.
 
-    It is true in a condition when the table matches, and its text is a short report. A column is
-    in at most one of the tuples of names.
+    It is true in a condition when the table matches, and its text is a short report. The tuples of
+    column names and the notes are derived from the findings. A column is in at most one of the
+    tuples of names.
 
     Attributes:
         matches: Whether the fingerprints are equal and every column fits its declared type.
         baseline: The soul that was frozen.
         actual: The soul of the table that was verified.
-        changed_columns: The columns whose values changed. A column fingerprint covers the number
-            of rows, so this is every column that both have when rows were added or removed.
-        added_columns: The columns that only the table has.
-        removed_columns: The columns that only the baseline has.
-        retyped_columns: The columns with another logical type than in the baseline.
-        unfit_columns: The columns that do not fit the type the baseline declares for them.
-        notes: What else there is to know, one sentence each, also when the table matches.
+        findings: Each difference, and what else there is to know, also when the table matches.
     """
 
     matches: bool
     baseline: Soul
     actual: Soul
-    changed_columns: tuple[str, ...]
-    added_columns: tuple[str, ...]
-    removed_columns: tuple[str, ...]
-    retyped_columns: tuple[str, ...]
-    unfit_columns: tuple[str, ...]
-    notes: tuple[str, ...]
+    findings: tuple[Finding, ...]
+
+    @property
+    def changed_columns(self) -> tuple[str, ...]:
+        """The columns whose values changed.
+
+        A column fingerprint covers the number of rows, so this is every column that both have when
+        rows were added or removed.
+        """
+        return self._columns(FindingKind.CHANGED)
+
+    @property
+    def added_columns(self) -> tuple[str, ...]:
+        """The columns that only the table has."""
+        return self._columns(FindingKind.ADDED)
+
+    @property
+    def removed_columns(self) -> tuple[str, ...]:
+        """The columns that only the baseline has."""
+        return self._columns(FindingKind.REMOVED)
+
+    @property
+    def retyped_columns(self) -> tuple[str, ...]:
+        """The columns with another logical type than in the baseline."""
+        return self._columns(FindingKind.RETYPED)
+
+    @property
+    def unfit_columns(self) -> tuple[str, ...]:
+        """The columns that do not fit the type the baseline declares for them."""
+        return self._columns(FindingKind.UNFIT)
+
+    @property
+    def notes(self) -> tuple[str, ...]:
+        """What else there is to know, one sentence each, also when the table matches."""
+        texts = (sentence(finding) for finding in self.findings)
+        return tuple(text for text in texts if text is not None)
+
+    def _columns(self, kind: FindingKind) -> tuple[str, ...]:
+        return tuple(
+            finding.column
+            for finding in self.findings
+            if finding.kind is kind and finding.column is not None
+        )
 
     def __bool__(self) -> bool:
         """Return whether the table matches its baseline."""
@@ -75,27 +110,11 @@ class VerifyResult:
         count, frozen = self.actual.row_count, self.baseline.row_count
         rows = counted(count, "row")
         if self.matches:
-            lines = [f"{self.baseline.name}: match. {rows}."]
+            headline = f"{self.baseline.name}: match. {rows}."
         else:
             compared = "as in the baseline" if count == frozen else f"{frozen} in the baseline"
-            lines = [f"{self.baseline.name}: drift. {rows}, {compared}."]
-        was, now = _by_name(self.baseline), _by_name(self.actual)
-        found = {
-            "changed": self.changed_columns,
-            "added": self.added_columns,
-            "removed": self.removed_columns,
-            "retyped": [
-                f"{name} (was {was[name].type}, now {now[name].type})"
-                for name in self.retyped_columns
-            ],
-            "unfit": self.unfit_columns,
-        }
-        lines += [
-            f"  {kind}: {', '.join(bounded(names))}" for kind, names in found.items() if names
-        ]
-        lines += [f"  note: {note}" for note in bounded(self.notes)]
-        # Else a column name could forge a line of the report.
-        return "\n".join(printable(line) for line in lines)
+            headline = f"{self.baseline.name}: drift. {rows}, {compared}."
+        return render(headline, self.findings)
 
 
 def freeze(  # noqa: PLR0913  # the capture options, by keyword
@@ -436,81 +455,78 @@ def _agreed_options(recorded: CaptureOptions, given: Mapping[str, object]) -> Ca
 def _compare(
     baseline: Soul, actual: Soul, unfit: Mapping[str, str], arrived: pa.Schema
 ) -> VerifyResult:
-    was, now = _by_name(baseline), _by_name(actual)
-    shared = [name for name in was if name in now]
-    retyped = [name for name in shared if name not in unfit and was[name].type != now[name].type]
-    comparable = [name for name in shared if name not in unfit and name not in retyped]
-    unknown = [name for name in comparable if was[name].fingerprint is None]
-    changed = [
-        name
-        for name in comparable
-        if name not in unknown and was[name].fingerprint != now[name].fingerprint
-    ]
+    # The fingerprints decide, and the findings only explain.
     same_schema = baseline.schema_fingerprint == actual.schema_fingerprint
     same_content = baseline.content_fingerprint == actual.content_fingerprint
-    notes = _column_notes(was, now, unfit, arrived)
-    if actual.options.column_order and was.keys() == now.keys() and list(was) != list(now):
-        notes.append("the columns are in another order")
-    if not same_content and unknown:
-        notes.append(
-            "the baseline has no column fingerprints, so whether and which columns changed is "
-            "unknown"
-        )
-    # An unfit column is left out: its values may have moved, and that is no matter of pairing.
-    elif (
-        not same_content
-        and same_schema
-        and baseline.row_count == actual.row_count
-        and not changed
-        and not unfit
-    ):
-        notes.append(
-            "the same values, with the rows in another order or paired differently across rows"
-            if actual.options.row_order
-            else "the same values, paired differently across rows"
-        )
+    silent = _UNCOVERED if actual.options.column_order else {*_UNCOVERED, FindingKind.REORDERED}
+    schema = [
+        # The gate asks for equality, so what a schema diff only warns of is breaking here.
+        replace(finding, severity=Severity.BREAKING)
+        if finding.severity is Severity.WARNING
+        else finding
+        for finding in compare_schemas(baseline, actual, unfit)
+        if finding.kind not in silent
+    ]
     return VerifyResult(
         matches=same_schema and same_content and not unfit,
         baseline=baseline,
         actual=actual,
-        changed_columns=tuple(changed),
-        added_columns=tuple(name for name in now if name not in was),
-        removed_columns=tuple(name for name in was if name not in now),
-        retyped_columns=tuple(retyped),
-        unfit_columns=tuple(name for name in shared if name in unfit),
-        notes=tuple(notes),
+        findings=(
+            *_converted(actual, arrived),
+            *schema,
+            *_content_findings(baseline, actual, unfit),
+        ),
     )
 
 
-def _column_notes(
-    was: Mapping[str, Column],
-    now: Mapping[str, Column],
-    unfit: Mapping[str, str],
-    arrived: pa.Schema,
-) -> list[str]:
-    """Return what there is to say about single columns, in table order."""
-    notes = []
-    for column, arrow in zip(now.values(), arrived.types, strict=True):
-        name = column.name
-        if name in unfit:
-            # Without its last sentence, the advice to whoever declares the type.
-            notes.append(unfit[name].rpartition(". ")[0])
-        incoming = logical_type(name, arrow).value
+def _converted(actual: Soul, arrived: pa.Schema) -> list[Finding]:
+    """Return the columns that the declared schema made another logical type, in table order."""
+    findings = []
+    for column, arrow in zip(actual.columns, arrived.types, strict=True):
+        incoming = logical_type(column.name, arrow).value
         if incoming != column.type:
-            notes.append(f"{name} arrived as {incoming}, and the schema makes it {column.type}")
-        before = was.get(name)
-        if before is None:
-            continue
-        if before.time_zone != column.time_zone and {before.type, column.type} <= _TIMESTAMPS:
-            old, new = before.time_zone or "none", column.time_zone or "none"
-            notes.append(f"{name} time zone was {old}, now {new}")
-        if before.scale != column.scale and before.type == column.type:
-            old, new = (
-                "none" if scale is None else str(scale) for scale in (before.scale, column.scale)
+            findings.append(
+                Finding(
+                    kind=FindingKind.CONVERTED,
+                    severity=Severity.INFO,
+                    column=column.name,
+                    before=incoming,
+                    after=column.type,
+                )
             )
-            notes.append(f"{name} decimal scale was {old}, now {new}")
-    return notes
+    return findings
 
 
-def _by_name(soul: Soul) -> dict[str, Column]:
-    return {column.name: column for column in soul.columns}
+def _content_findings(baseline: Soul, actual: Soul, unfit: Mapping[str, str]) -> list[Finding]:
+    """Return the columns whose values changed, or what else explains another content."""
+    breaking = Severity.BREAKING
+    now = by_name(actual)
+    # An unfit or retyped column is reported as that, whatever its values did.
+    comparable = [
+        column
+        for column in baseline.columns
+        if column.name in now and column.name not in unfit and column.type == now[column.name].type
+    ]
+    findings = [
+        Finding(kind=FindingKind.CHANGED, severity=breaking, column=column.name)
+        for column in comparable
+        if column.fingerprint not in {None, now[column.name].fingerprint}
+    ]
+    if baseline.content_fingerprint == actual.content_fingerprint:
+        return findings
+    if any(column.fingerprint is None for column in comparable):
+        findings.append(Finding(kind=FindingKind.UNATTRIBUTED, severity=breaking))
+    # An unfit column is left out: its values may have moved, and that is no matter of pairing.
+    elif (
+        baseline.schema_fingerprint == actual.schema_fingerprint
+        and baseline.row_count == actual.row_count
+        and not findings
+        and not unfit
+    ):
+        # Only when the order of the rows counts can it be the cause.
+        ordered = (
+            "the same values, with the rows in another order or paired differently across rows"
+        )
+        detail = ordered if actual.options.row_order else None
+        findings.append(Finding(kind=FindingKind.PAIRED, severity=breaking, detail=detail))
+    return findings

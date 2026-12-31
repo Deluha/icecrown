@@ -5,7 +5,8 @@ announced.
 
 ## What is public
 
-- The names listed in `icecrown.__all__`, with their documented signatures and behaviour.
+- The names listed in `icecrown.__all__`, with their documented signatures and behaviour. They include
+  the [`Finding`](user-guide.md#findings) with its fields, and the values of `FindingKind` and `Severity`.
 - The exception hierarchy: `IcecrownError` and its documented subclasses.
 - The `icecrown` [command](user-guide.md#the-command): its commands, flags and
   [exit codes](user-guide.md#exit-codes).

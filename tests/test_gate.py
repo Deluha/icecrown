@@ -17,9 +17,12 @@ from icecrown import (
     BaselineFormatError,
     BaselineNotFoundError,
     DeclaredSchemaError,
+    Finding,
+    FindingKind,
     FrozenCopyError,
     IcecrownError,
     OptionError,
+    Severity,
     SnapshotNameError,
     Soul,
     UnsupportedDataError,
@@ -763,10 +766,10 @@ def test_every_line_of_the_report(store: Path) -> None:
         "  removed: c\n"
         "  retyped: amount (was integer, now float), size (was integer, now string)\n"
         "  unfit: d\n"
-        "  note: paid_at time zone was Europe/Paris, now UTC\n"
         '  note: Column "d" has the type string and is declared as int64: there is no conversion '
         "from string to integer, and a CSV column stays text when a value in it does not parse as "
-        "its type"
+        "its type\n"
+        "  note: paid_at time zone was Europe/Paris, now UTC"
     )
 
 
@@ -860,6 +863,37 @@ def test_a_column_that_the_schema_converts_is_noted_on_a_match(store: Path) -> N
     assert result.notes == ("id arrived as integer, and the schema makes it float",)
 
 
+def test_information_does_not_hide_why_a_column_is_unfit(store: Path) -> None:
+    names = [f"c{number}" for number in range(11)]
+    schema = pa.schema([(name, pa.float64()) for name in names] + [("x", pa.int64())])
+    before = pa.table({**{name: [1] for name in names}, "x": [1]})
+    after = before.set_column(11, "x", pa.array(["a"]))
+    result = compare(store, before, after, schema=schema)
+    (unfit,) = [one for one in result.findings if one.kind == "unfit"]
+    notes = [line for line in str(result).splitlines() if line.startswith("  note: ")]
+    assert notes[0] == f"  note: {unfit.detail}"
+    assert notes[-1] == "  note: and 2 more"
+    # Only the report puts it first.
+    assert result.notes.index(str(unfit.detail)) == 11
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (one([1, 2], pa.int32()), one([1, 2], pa.int64())),
+        (one([1, 2], pa.int64()), one([1, None], pa.int64())),
+        (one([1, None], pa.int64()), one([1, 2], pa.int64())),
+    ],
+    ids=["storage", "gained", "lost"],
+)
+def test_verify_says_nothing_of_storage_or_of_nulls(
+    store: Path, before: pa.Table, after: pa.Table
+) -> None:
+    result = compare(store, before, after)
+    assert {str(finding.kind) for finding in result.findings} <= {"changed"}
+    assert result.notes == ()
+
+
 def test_without_column_fingerprints_the_changed_columns_are_unknown(store: Path) -> None:
     unknown = (
         "the baseline has no column fingerprints, so whether and which columns changed is unknown"
@@ -910,6 +944,104 @@ def test_with_column_order_another_order_is_noted(store: Path) -> None:
 def test_with_column_order_another_set_of_columns_is_not_another_order(store: Path) -> None:
     after = pa.table({"y": ["a", "b"], "z": [1, 2]})
     assert compare(store, PAIRS, after, column_order=True).notes == ()
+
+
+def test_columns_in_another_order_are_noted_beside_an_added_one(store: Path) -> None:
+    after = pa.table({"y": ["a", "b"], "z": [1, 2], "x": [1, 2]})
+    result = compare(store, PAIRS, after, column_order=True)
+    assert result.added_columns == ("z",)
+    assert result.notes == ("the columns are in another order",)
+    freeze(PAIRS, "loose", directory=store)
+    assert verify(after, "loose", directory=store).notes == ()
+
+
+# --- Verifying: the findings --------------------------------------------------------------------
+
+
+def breaking(kind: str, **fields: str) -> Finding:
+    return Finding(kind=FindingKind(kind), severity=Severity.BREAKING, **fields)
+
+
+def info(kind: str, **fields: str) -> Finding:
+    return Finding(kind=FindingKind(kind), severity=Severity.INFO, **fields)
+
+
+INT8 = pa.schema({"x": pa.int8()})
+UTC_TIME, LOCAL_TIME = pa.timestamp("us", "UTC"), pa.timestamp("us")
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "options", "found"),
+    [
+        (PAIRS, PAIRS, {}, []),
+        (one([1], pa.int64()), one([2], pa.int64()), {}, [breaking("changed", column="x")]),
+        (PAIRS.select(["x"]), PAIRS, {}, [breaking("added", column="y", after="string")]),
+        (PAIRS, PAIRS.select(["x"]), {}, [breaking("removed", column="y", before="string")]),
+        (
+            one([1], pa.int64()),
+            one([1.0], pa.float64()),
+            {},
+            [breaking("retyped", column="x", before="integer", after="float")],
+        ),
+        (PAIRS, PAIRS.select(["y", "x"]), {}, []),
+        (PAIRS, PAIRS.select(["y", "x"]), {"column_order": True}, [breaking("reordered")]),
+        (PAIRS, pa.table({"x": [1, 2], "y": ["b", "a"]}), {}, [breaking("paired")]),
+        (
+            PAIRS,
+            PAIRS.take([1, 0]),
+            {"row_order": True},
+            [
+                breaking(
+                    "paired",
+                    detail="the same values, with the rows in another order or paired differently "
+                    "across rows",
+                )
+            ],
+        ),
+        (
+            one([1], pa.int64()),
+            one([2], pa.int64()),
+            {"column_fingerprints": False},
+            [breaking("unattributed")],
+        ),
+        (
+            one([1], pa.int64()),
+            one([1], pa.int64()),
+            {"schema": pa.schema({"x": pa.float64()})},
+            [info("converted", column="x", before="integer", after="float")],
+        ),
+        (
+            one([0], UTC_TIME),
+            one([0], LOCAL_TIME),
+            {},
+            [
+                breaking("retyped", column="x", before="timestamp_aware", after="timestamp"),
+                info("time_zone", column="x", before="UTC", after="none"),
+            ],
+        ),
+        (
+            one([Decimal(1)], pa.decimal128(5, 2)),
+            one([Decimal(1)], pa.decimal128(5, 0)),
+            {},
+            [info("scale", column="x", before="2", after="0")],
+        ),
+    ],
+)
+def test_the_findings_of_each_difference(
+    store: Path, before: pa.Table, after: pa.Table, options: dict[str, Any], found: list[Finding]
+) -> None:
+    assert compare(store, before, after, **options).findings == tuple(found)
+
+
+def test_the_finding_of_an_unfit_column_says_why(store: Path) -> None:
+    result = compare(store, one([1], pa.int64()), one(["a"], pa.string()), schema=INT8)
+    [finding] = result.findings
+    assert finding.detail is not None
+    assert finding.detail.startswith('Column "x" has the type string and is declared as int8')
+    assert finding == breaking(
+        "unfit", column="x", before="integer", after="string", detail=finding.detail
+    )
+    assert result.notes == (finding.detail,)
 
 
 # --- Without pandas -----------------------------------------------------------------------------

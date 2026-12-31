@@ -114,22 +114,23 @@ values in version control; the [store format](reference/store-format.md#frozen-c
 ### The result
 
 Drift is a result, not an exception. The result is true when the table matches, and `str(result)` is the
-report above. The report names at most ten columns of each kind and gives at most ten notes, with a count
-of the rest, and leaves out the middle of a name or a note of more than 300 characters. These attributes
-hold everything:
+report above. The report names at most ten columns of each kind and gives at most ten notes, those about
+drift first, with a count of the rest, and leaves out the middle of a name or a note of more than 300
+characters. These attributes hold everything:
 
 | Attribute | Holds |
 |---|---|
 | `matches` | Whether the fingerprints are equal and every column fits its declared type |
 | `baseline`, `actual` | What was recorded of the frozen table, and the same of this one |
+| `findings` | Each difference, and what else is worth knowing, as a [`Finding`](#findings) |
 | `changed_columns` | Columns with other values, or, when the number of rows changed, every column that kept its type |
 | `added_columns`, `removed_columns` | Columns that only this table has, or only the baseline |
 | `retyped_columns` | Columns of another logical type, such as a float that was an integer |
 | `unfit_columns` | Columns that do not fit the type that the schema declares |
 | `notes` | What else is worth knowing, such as another time zone or decimal scale; there can be notes on a match too |
 
-A table can drift without a changed column: the same values, paired differently across rows, are
-reported as a note.
+The tuples of column names and the notes are derived from `findings`. A table can drift without a changed
+column: the same values, paired differently across rows, are reported as a note.
 
 Data that cannot be fingerprinted, an invalid option, a malformed reference (`ConfigError`), a source
 that cannot be read (`SourceError`) and a missing baseline raise an error that derives from
@@ -138,6 +139,85 @@ a missing permission or a full disk, stays the `OSError` that Python raised; an 
 itself cannot use, such as a number or a path with a null character for `directory`, may raise a
 `TypeError` or a `ValueError`; and malformed Arrow data, such as run ends that do not increase, may raise
 an error of pyarrow.
+
+### Findings
+
+A `Finding` is one thing that a comparison found. It never holds a value of the table or a hash:
+
+| Field | Holds |
+|---|---|
+| `kind` | What it says: a `FindingKind`, one of the kinds below |
+| `severity` | How much it matters: a `Severity`, which is `breaking`, `warning` or `info` |
+| `column` | The column it is about, or `None` for the whole table |
+| `before`, `after` | What was there and what is there now, or `None` |
+| `detail` | A sentence for what the other fields cannot say, or `None` |
+
+`FindingKind` and `Severity` are string enumerations, so `finding.kind == "added"` works. The severity
+depends on the question. `verify` asks for equality, so each difference that counts is breaking and none is
+a warning. A [schema diff](#compare-two-schemas) asks whether the second table can stand in for the first.
+A dash means that the comparison never reports the kind:
+
+| Kind | In `verify` | In a schema diff | Says | `before`, `after` |
+|---|---|---|---|---|
+| `changed` | `breaking` | – | The values of the column changed | |
+| `added` | `breaking` | `warning` | Only the second table has the column | `after`: its logical type |
+| `removed` | `breaking` | `breaking` | Only the baseline, or the first table, has the column | `before`: its logical type |
+| `retyped` | `breaking` | `breaking` | The column has another logical type | The two types |
+| `unfit` | `breaking` | `breaking` | The column does not fit its declared type; `detail` says why | The type on each side: the recorded one where the baseline or soul is, and the one it arrived as where the table is |
+| `reordered` | `breaking` | `warning` | The columns that both have are in another order; in `verify` only when `column_order` is on | |
+| `paired` | `breaking` | – | The same values, paired differently across rows; with `row_order`, `detail` says that the rows may be in another order instead | |
+| `unattributed` | `breaking` | – | The content differs, and the baseline has no column fingerprints to say where | |
+| `converted` | `info` | – | The declared schema makes the column another logical type | The type it arrived as, and the declared one |
+| `time_zone` | `info` | `info` | The column has another time zone | The two zones, `none` for none |
+| `scale` | `info` | `info` | The column has another decimal scale | The two scales, `none` for none |
+| `storage` | – | `info` | The column is stored as another Arrow type; not said of a retyped or unfit column | The two Arrow types, such as `int32` and `int64` |
+| `nulls` | – | `info` | The column holds nulls on one side only | `none` and `some`, or the reverse |
+
+### Compare two schemas
+
+`diff_schema` compares the columns of two tables and ignores their values. It needs no baseline and writes
+nothing:
+
+```python
+diff = icecrown.diff_schema("exports/main.parquet", "exports/branch.parquet")
+print(diff)
+```
+
+```text
+schema: breaking. 2 breaking changes, 2 warnings, 1 note.
+  added (warning): channel
+  removed: discount
+  retyped: amount (was integer, now float)
+  warning: the columns are in another order
+  note: id storage was int32, now int64
+```
+
+The first line gives the outcome and counts the [findings](#findings) of each severity:
+
+| Severity | Findings | Outcome |
+|---|---|---|
+| `breaking` | A removed, retyped or unfit column | `breaking` |
+| `warning` | An added column, or another order of the columns that both have | `compatible` |
+| `info` | Another storage type, time zone or decimal scale, or nulls on one side only | `compatible` |
+
+Without any finding the outcome is `equal`. A `SchemaDiff` is true when nothing breaks, and its `findings`
+hold each difference. A renamed column reads as one removed and one added column. A changed precision of a
+decimal is not reported.
+
+Each side is a table, a [reference](#references), or a `Soul`, which `freeze` returns and a `VerifyResult`
+has as `baseline` and `actual`:
+
+- **A table beside a soul** is captured with the options of that soul, so that both have the same declared
+  types. A column that cannot be converted to its declared type is `unfit`.
+- **Two tables** are captured with the default options, so no type is declared. The columns of a
+  [CSV file](#csv-files) are then all strings, and only their names and order can differ.
+- **Two souls** are compared as they are. A soul does not record that a column did not fit its declared
+  type, so the `baseline` and `actual` of a `VerifyResult` do not show it. Compare with the table itself, or
+  read the `findings` of the `VerifyResult`.
+
+`index` says whether the [index of a DataFrame](#dataframes) is data. When it is left out, the soul on the
+other side decides. `url_env` names the variable with the URL of a [database](#databases), and is refused
+when neither side is a reference.
 
 ### Refused columns
 
@@ -318,10 +398,11 @@ with the same defaults:
 - `index` is not a key, because a reference is never a DataFrame.
 
 The file is the whole declaration: an option that it leaves out has its default, whatever the baseline
-recorded. When the two disagree, `icecrown verify` is an error until you correct the file or run
-`icecrown accept`. Two keys are not compared, because a baseline does not record them: `url_env`, and
-`frozen_copy`, whose change takes effect at the next `icecrown accept`. An unknown key, a value of another type or an invalid name is a `ConfigError` that says where it
-is, such as `snapshots.ledger.rounding.balance`. The baselines are in `.icecrown/`, beside the file.
+recorded. When the two disagree, `icecrown verify` and `icecrown diff --schema NAME` are an error until you
+correct the file or run `icecrown accept`. Two keys are not compared, because a baseline does not record
+them: `url_env`, and `frozen_copy`, whose change takes effect at the next `icecrown accept`. An unknown
+key, a value of another type or an invalid name is a `ConfigError` that says where it is, such as
+`snapshots.ledger.rounding.balance`. The baselines are in `.icecrown/`, beside the file.
 
 ### The command
 
@@ -333,6 +414,8 @@ is, such as `snapshots.ledger.rounding.balance`. The baselines are in `.icecrown
 | `icecrown freeze NAME` | Records the baseline of a snapshot that has none |
 | `icecrown verify NAME` | Compares the data with the baseline |
 | `icecrown accept NAME` | Replaces the baseline with one of the current data, and with the options that the file declares now |
+| `icecrown diff --schema NAME` | [Compares the schema](#compare-two-schemas) of the baseline with that of the source |
+| `icecrown diff --schema BEFORE AFTER` | Compares the schemas of two [references](#references) |
 | `icecrown status` | Lists the declared snapshots and whether each has a baseline, without reading any data |
 | `icecrown --version` | Prints the version |
 
@@ -350,10 +433,23 @@ orders: accepted. 1200 rows, 3 columns.
   baseline: .icecrown/snapshots/orders.json
 ```
 
-The first four take two flags, after the name of the command:
+`diff` needs the flag `--schema`. With two references it does not read `icecrown.toml`, which need not
+exist: relative paths start at the working directory, and a database takes its URL from `ICECROWN_DB_URL`.
+
+```console
+$ icecrown diff --schema exports/main.parquet exports/wider.parquet
+schema: compatible. 1 warning.
+  added (warning): channel
+```
+
+All of them but `--version` take these flags, after the name of the command:
 
 - `--config PATH` names the configuration file. The default is `icecrown.toml` in the working directory.
+  `diff` refuses it with two references.
 - `--quiet`, or `-q`, writes nothing but errors, so drift shows in the exit code alone.
+- `--strict`, of `diff` only, makes a warning exit with 1 too.
+
+Keep the two references of `diff` next to each other: a flag between them can be a usage error.
 
 There is no flag for a URL or a query, because both would end up in the history of the shell and in CI logs.
 An error of the command shows `(a URL, not shown)` in place of anything that looks like a URL, also when it
@@ -366,7 +462,7 @@ one line, unless `NO_COLOR` is set. `python -m icecrown` is the same command.
 | Code | Meaning |
 |---|---|
 | 0 | The data matches, or the command did what it was asked to |
-| 1 | Drift |
+| 1 | Drift; in `diff`, a breaking change, or with `--strict` also a warning |
 | 2 | A mistake in the arguments, in `icecrown.toml` or in an option, an environment variable that is not set, a missing extra or database driver, a baseline that cannot be used, or a file that the system refuses to read or write, such as one in the store folder |
 | 3 | The snapshot has no baseline |
 | 4 | The source cannot be read, or holds data that cannot be fingerprinted |
