@@ -122,14 +122,15 @@ hold everything:
 |---|---|
 | `matches` | Whether the fingerprints are equal and every column fits its declared type |
 | `baseline`, `actual` | What was recorded of the frozen table, and the same of this one |
+| `findings` | Each difference, and what else is worth knowing, as a [`Finding`](#findings) |
 | `changed_columns` | Columns with other values, or, when the number of rows changed, every column that kept its type |
 | `added_columns`, `removed_columns` | Columns that only this table has, or only the baseline |
 | `retyped_columns` | Columns of another logical type, such as a float that was an integer |
 | `unfit_columns` | Columns that do not fit the type that the schema declares |
 | `notes` | What else is worth knowing, such as another time zone or decimal scale; there can be notes on a match too |
 
-A table can drift without a changed column: the same values, paired differently across rows, are
-reported as a note.
+The tuples of column names and the notes are derived from `findings`. A table can drift without a changed
+column: the same values, paired differently across rows, are reported as a note.
 
 Data that cannot be fingerprinted, an invalid option, a malformed reference (`ConfigError`), a source
 that cannot be read (`SourceError`) and a missing baseline raise an error that derives from
@@ -138,6 +139,35 @@ a missing permission or a full disk, stays the `OSError` that Python raised; an 
 itself cannot use, such as a number or a path with a null character for `directory`, may raise a
 `TypeError` or a `ValueError`; and malformed Arrow data, such as run ends that do not increase, may raise
 an error of pyarrow.
+
+### Findings
+
+A `Finding` is one thing that a comparison found. It never holds a value of the table or a hash:
+
+| Field | Holds |
+|---|---|
+| `kind` | What it says: a `FindingKind`, one of the kinds below |
+| `severity` | How much it matters: a `Severity`, which is `breaking`, `warning` or `info` |
+| `column` | The column it is about, or `None` for the whole table |
+| `before`, `after` | What was there and what is there now, or `None` |
+| `detail` | A sentence for what the other fields cannot say, or `None` |
+
+`FindingKind` and `Severity` are string enumerations, so `finding.kind == "added"` works. `verify` asks for
+equality, so each difference that counts is breaking and none is a warning:
+
+| Kind | Severity in `verify` | Says | `before`, `after` |
+|---|---|---|---|
+| `changed` | `breaking` | The values of the column changed | |
+| `added` | `breaking` | Only this table has the column | `after`: its logical type |
+| `removed` | `breaking` | Only the baseline has the column | `before`: its logical type |
+| `retyped` | `breaking` | The column has another logical type | The two types |
+| `unfit` | `breaking` | The column does not fit its declared type; `detail` says why | The recorded type, and the one it arrived as |
+| `reordered` | `breaking` | The columns that both have are in another order; only when `column_order` is on | |
+| `paired` | `breaking` | The same values, paired differently across rows; with `row_order`, `detail` says that the rows may be in another order instead | |
+| `unattributed` | `breaking` | The content differs, and the baseline has no column fingerprints to say where | |
+| `converted` | `info` | The declared schema makes the column another logical type | The type it arrived as, and the declared one |
+| `time_zone` | `info` | The column has another time zone | The two zones, `none` for none |
+| `scale` | `info` | The column has another decimal scale | The two scales, `none` for none |
 
 ### Refused columns
 

@@ -34,5 +34,8 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   `status`, and an [exit code](docs/user-guide.md#exit-codes) for each kind of outcome; and the exceptions
   `ConfigError` and `SourceError`. The text of a `VerifyResult` names at most ten columns of each kind,
   gives at most ten notes, and shortens a name or a note of more than 300 characters.
+- Phase 3, Lord Marrowgar: `VerifyResult.findings`, each a [`Finding`](docs/user-guide.md#findings) with its
+  `FindingKind`, its `Severity`, the column, and what was there before and after. The tuples of column names
+  and the notes of a `VerifyResult` are derived from them.
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main

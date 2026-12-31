@@ -19,6 +19,7 @@ from icecrown._errors import (
     SourceError,
     UnsupportedDataError,
 )
+from icecrown._findings import Finding, FindingKind, Severity
 from icecrown._gate import VerifyResult, accept, freeze, verify
 from icecrown._soul import CaptureOptions, Column, Soul
 
@@ -33,9 +34,12 @@ __all__ = [
     "Column",
     "ConfigError",
     "DeclaredSchemaError",
+    "Finding",
+    "FindingKind",
     "FrozenCopyError",
     "IcecrownError",
     "OptionError",
+    "Severity",
     "SnapshotNameError",
     "Soul",
     "SourceError",
