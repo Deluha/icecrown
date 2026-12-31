@@ -63,7 +63,7 @@ that line yourself.
 | `index` | `None` | Whether the [index of a DataFrame](#dataframes) is data |
 | `column_fingerprints` | `True` | Whether to record a fingerprint of each column, which names the columns that changed |
 | `frozen_copy` | `False` | Whether to keep the values too, in `.icecrown/frozen/`, which [`.gitignore`](#what-to-commit) keeps out of version control; it [holds your data](#what-the-store-reveals) |
-| `url_env` | `None` | For a [reference](#files) to a database, which is planned: the name of the environment variable that holds the URL, never the URL itself. A Parquet file does not need it |
+| `url_env` | `None` | For a [reference](#files) to a database, which is planned: the name of the environment variable that holds the URL, never the URL itself. A file does not need it |
 | `directory` | `".icecrown"` | The store folder |
 
 `verify` uses the options that the baseline recorded, so it needs only the table, the name and the
@@ -141,10 +141,51 @@ directory.
 | Source | Suffix | Reads |
 |---|---|---|
 | `parquet` | `.parquet` | One Parquet file, with every column that it holds |
+| `csv` | `.csv` | One [CSV file](#csv-files), as text apart from the columns that `schema` declares |
 
 Only local files are read: a reference with a URI scheme, such as `s3://`, is refused. Download the file
 first. pandas writes an index other than the default one into a Parquet file as a column, so it counts as
-data here.
+data here; into a CSV file it writes any index, unless told `index=False`.
+
+### CSV files
+
+A CSV file has no types, and none are guessed: every column is text, so `001` stays `001`. Declare the
+types of the others with `schema`. The baseline records them, and `verify` applies them again:
+
+```python
+schema = pyarrow.schema({"order_id": pyarrow.int64(), "amount": pyarrow.decimal128(12, 2)})
+icecrown.freeze("exports/orders.csv", "orders", schema=schema)
+icecrown.verify("exports/orders.csv", "orders")
+```
+
+A number column without a declared type is text, and does not match the same column of a DataFrame.
+
+The format is fixed: UTF-8, with or without a byte-order mark; commas; double quotes, doubled inside a
+quoted value, which may hold line breaks; and a first row with the column names. Read a file of another
+format with pyarrow or pandas, and pass the table. A file is refused with a `SourceError` when it is empty,
+is not UTF-8, names a column twice, has a row with another number of fields than the header, has a row
+longer than 16 MiB, or has a blank line and more than one column.
+
+An empty field is the empty string in a text column, and a missing value in a column declared as another
+type. No other text means a missing value: `NULL` and `NA` are text. A value must denote exactly one value
+of the declared type:
+
+| Declared type | Accepted text |
+|---|---|
+| integer | Digits with an optional sign: `42`, `-7`, `001`. Not `1.0` or `0x1F` |
+| float | A decimal number, also with an exponent, read as the nearest float; `inf`, `infinity` and `nan` in any case. Not a number beyond the range of the type |
+| decimal | A decimal number, also with an exponent, that the declared precision and scale hold without rounding: `1.50` and `1.500`, but not `1.505`, for a scale of 2 |
+| boolean | `true` and `false` in any case. Not `0` or `1` |
+| date | `2026-03-01` |
+| time | `14:30`, `14:30:05`, `14:30:05.25` |
+| timestamp | A date, or a date and a time with a space or a `T` between them. Not with a UTC offset |
+| timestamp with a time zone | A date and a time with a UTC offset: `2026-03-01 14:30:05Z`, `+01`, `+0100` or `+01:00` |
+
+A fraction of a second must fit the declared unit. Spaces around a value are not accepted. Binary, duration
+and `float16` columns cannot be parsed from text.
+
+When a value does not fit, `freeze` raises a `DeclaredSchemaError`, and `verify` reports the column as
+unfit.
 
 ### DataFrames
 

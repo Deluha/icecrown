@@ -203,10 +203,15 @@ def convert(
 
     conversion = _CONVERSIONS.get((source, target))
     if conversion is None:
+        remedy = "Correct the declared type, or convert the column first."
+        reason = ""
+        if source is LogicalType.STRING:
+            # The adapter for CSV files leaves a column as text that does not parse.
+            reason = ", and a CSV column stays text when a value in it does not parse as its type"
+            remedy = "Correct the value or the declared type, or convert the column first."
         msg = (
             f'Column "{name}" has the type {column.type} and is declared as {declared}: there is '
-            f"no conversion from {source.value} to {target.value}. Correct the declared type, or "
-            "convert the column first."
+            f"no conversion from {source.value} to {target.value}{reason}. {remedy}"
         )
         raise DeclaredSchemaError(msg)
     try:

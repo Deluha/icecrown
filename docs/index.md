@@ -10,7 +10,8 @@ Python: see the [user guide](user-guide.md). The plan is in the repository's `RO
 
 The baseline is a small, hash-only text file committed next to the code, and the same logical data,
 with the same column names and logical types, gives the same fingerprint whether it arrives as an
-Arrow table, a pandas DataFrame or a Parquet file. CSV and SQL sources are planned.
+Arrow table, a pandas DataFrame, a Parquet file or a CSV file with declared types. A SQL source is
+planned.
 
 ```{toctree}
 :maxdepth: 2

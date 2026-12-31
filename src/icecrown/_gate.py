@@ -107,8 +107,9 @@ def freeze(  # noqa: PLR0913  # the capture options, by keyword
     Nothing is written when anything is refused.
 
     Args:
-        table: The table to freeze, or a reference to it: the path of a Parquet file, relative to
-            the working directory, or `parquet:` and the path when the suffix is another one.
+        table: The table to freeze, or a reference to it: the path of a Parquet or CSV file,
+            relative to the working directory, with `parquet:` or `csv:` in front when the suffix
+            is another one.
         name: The name of the snapshot, which names its files.
         schema: The Arrow type to convert each named column to before hashing.
         rounding: The number of decimal places, from 0 to 15, of each float column to round.

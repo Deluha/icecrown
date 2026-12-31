@@ -8,6 +8,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from icecrown._errors import SourceError
+from icecrown._sources import missing_file
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -33,8 +34,7 @@ def read(target: Path, request: Request) -> pa.Table:  # noqa: ARG001  # the ada
             if pa.types.is_timestamp(arrow):
                 _ = arrow.tz  # decoded only now, so that a damaged one fails here
     except FileNotFoundError as err:
-        msg = f"There is no file {target}, so the source cannot be read. Correct the path."
-        raise SourceError(msg) from err
+        raise missing_file(target) from err
     except (pa.ArrowException, OSError, ValueError) as err:
         # The last comes from a damaged name, or a path that no file can have.
         msg = (

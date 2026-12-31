@@ -532,7 +532,8 @@ def test_every_line_of_the_report(store: Path) -> None:
         "  unfit: d\n"
         "  note: paid_at time zone was Europe/Paris, now UTC\n"
         '  note: Column "d" has the type string and is declared as int64: there is no conversion '
-        "from string to integer"
+        "from string to integer, and a CSV column stays text when a value in it does not parse as "
+        "its type"
     )
 
 

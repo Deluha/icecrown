@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 import pyarrow as pa
 
-from icecrown._errors import ConfigError, OptionError, UnsupportedDataError
+from icecrown._errors import ConfigError, OptionError, SourceError, UnsupportedDataError
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -62,7 +62,10 @@ class Adapter:
     suffix: str
 
 
-ADAPTERS = {"parquet": Adapter("icecrown._sources._parquet", ".parquet")}
+ADAPTERS = {
+    "parquet": Adapter("icecrown._sources._parquet", ".parquet"),
+    "csv": Adapter("icecrown._sources._csv", ".csv"),
+}
 """The registry: every source that a reference can name."""
 
 
@@ -145,6 +148,13 @@ def parse_reference(reference: str | os.PathLike[str], folder: Path) -> tuple[Ad
         )
         raise ConfigError(msg)
     return adapter, path
+
+
+def missing_file(target: Path) -> SourceError:
+    """Return the error of an adapter whose file does not exist."""
+    return SourceError(
+        f"There is no file {target}, so the source cannot be read. Correct the path."
+    )
 
 
 def _require_variable_name(given: object) -> None:
