@@ -1,8 +1,8 @@
 # User guide
 
 ```{note}
-This guide grows with each phase of the roadmap. It will also cover verifying in CI, reading a diff,
-and accepting an intended change.
+This guide grows with each phase of the roadmap. It will also cover verifying in CI and
+reading a diff.
 ```
 
 ## Installation
@@ -40,10 +40,34 @@ orders: drift. 1200 rows, as in the baseline.
 ```
 
 The baseline is the file `.icecrown/snapshots/orders.json`; the
-[store format](reference/store-format.md) describes it. `freeze` never replaces a baseline: delete
-the file to freeze the snapshot again. The check is made before the write, so two `freeze` calls for
+[store format](reference/store-format.md) describes it. `freeze` never replaces a baseline:
+[`accept`](#accept-a-change) does. The check is made before the write, so two `freeze` calls for
 one new name at the same time can both succeed, and the last one stays. When `freeze` refuses
 anything, it writes nothing.
+
+### Accept a change
+
+When the drift is intended, `accept` replaces the baseline with one of the new table, and the commit that
+changes the file is the record:
+
+```python
+icecrown.accept(todays_orders, "orders")
+```
+
+It takes the arguments of `freeze`, and returns what it recorded. An option that you leave out, or give as
+`None`, keeps its value:
+
+- The [capture options](#options) and `column_fingerprints` stay as the baseline has them. An option that
+  you give replaces the recorded one as a whole: `rounding={"amount": 3}` drops the rounding of every other
+  column. `rounding={}` and `schema=pyarrow.schema([])` clear theirs.
+- `frozen_copy` is kept when the store folder holds a copy, which is then replaced as well. The baseline
+  does not say whether there was one, so in a clone without the copy, give `frozen_copy=True` to write it.
+- `url_env` is not recorded, so give it each time if the variable is not `ICECROWN_DB_URL`.
+
+When the new table no longer has a column that the recorded `schema` or `rounding` names, `accept` raises an
+`OptionError`: give that option without the column. Without a baseline it raises a `BaselineNotFoundError`,
+and it does not replace a baseline file that cannot be read: restore that file, or delete it and freeze the
+snapshot again. When `accept` refuses anything, it writes nothing.
 
 ### What to commit
 
@@ -239,7 +263,7 @@ in a query file, for example to text. Three things can surprise:
 ### The configuration file
 
 `icecrown.toml` declares each snapshot once, for the `icecrown` command. The command is not there yet, and
-`freeze` and `verify` do not read the file.
+`freeze`, `verify` and `accept` do not read the file.
 
 ```toml
 [snapshots.orders]

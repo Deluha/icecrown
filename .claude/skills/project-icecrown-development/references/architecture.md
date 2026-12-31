@@ -26,7 +26,7 @@ points. Planned modules carry the phase that adds them.
 | `_findings.py` | Lord Marrowgar | The finding model and its console rendering | 3 |
 | `_schema_diff.py` | Lord Marrowgar | Schema comparison of two souls | 3 |
 | `_row_diff.py` | Blood Prince Council | Keyed reconciliation and value diff | 4 |
-| `_gate.py` | Deathbringer Saurfang | `freeze` and `verify`; `accept` and tolerances | 1, 5 |
+| `_gate.py` | Deathbringer Saurfang | `freeze`, `verify` and `accept`; tolerances | 1, 2, 5 |
 | `pytest_plugin.py` | Deathbringer Saurfang | The `frostmourne` fixture (entry point, flow only) | 5 |
 | `_reports/` | Lady Deathwhisper | Markdown and JSON reports | 6 |
 | `_suite.py` | The Lich King | Running every declared snapshot as one | 7 |
@@ -42,7 +42,7 @@ The fingerprint path — the modules checker C2 guards — is `_types.py`, `_can
 4. **Hash.** Cells bind to their column names in sorted-name order and hash into row hashes; row
    hashes combine into the content fingerprint, beside the schema fingerprint and per-column
    fingerprints.
-5. **Store.** `freeze` writes the soul to `.icecrown/snapshots/<name>.json` and, on request, a frozen
+5. **Store.** `freeze` or `accept` writes the soul to `.icecrown/snapshots/<name>.json` and, on request, a frozen
    copy to `.icecrown/frozen/`.
 6. **Verify.** `verify` recomputes the soul with the recorded options and compares; on a mismatch,
    the diffs explain it (schema from the souls; rows and values from a frozen copy or a second

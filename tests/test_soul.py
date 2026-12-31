@@ -556,8 +556,9 @@ def test_a_key_given_twice_is_refused(line: str, key: str) -> None:
 def test_a_file_of_another_version_is_reported_as_that(
     key: str, what: str, known: int, others: list[tuple[tuple[str | int, ...], object]]
 ) -> None:
-    upgrade = "Upgrade Project Icecrown to a release that reads it, or freeze the snapshot again."
-    for version, remedy in ((known + 1, upgrade), (known - 1, "Freeze the snapshot again.")):
+    again = "elete the file and freeze the snapshot again."
+    upgrade = f"Upgrade Project Icecrown to a release that reads it, or d{again}"
+    for version, remedy in ((known + 1, upgrade), (known - 1, f"D{again}")):
         with pytest.raises(BaselineFormatError) as caught:
             Soul.from_json(edited(((key,), version), *others))
         message = str(caught.value)

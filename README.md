@@ -3,23 +3,22 @@
 **Snapshot testing for tabular data.** Freeze the output of a data pipeline, verify it on every run
 or pull request, and see which columns changed. Naming the rows and values that moved is planned.
 
-> **Status: in development.** Nothing is released yet. `freeze` and `verify` are usable from Python. The
-> scope, the build order and each phase's status are in
+> **Status: in development.** Nothing is released yet. `freeze`, `verify` and `accept` are usable
+> from Python. The scope, the build order and each phase's status are in
 > [`ROADMAP.md`](https://github.com/Deluha/icecrown/blob/main/ROADMAP.md).
 
 ## What it does
 
 Unit tests cover code, not data. A refactor that "changes nothing" can still shift a rating, drop forty
 rows or turn a column from integer to float. Icecrown gives a pipeline the safety net a UI gets from
-snapshot tests. The first two steps exist today, from Python; the other two are planned:
+snapshot tests. All but the third step exist today, from Python:
 
 1. **Freeze** a dataset: capture a deterministic fingerprint (and optionally a frozen copy) as the
    baseline.
 2. **Verify** on every run or pull request: recompute the fingerprint and compare.
 3. **Explain** a mismatch (planned): schema diff, keyed row diff, value diff within declared tolerances.
    Today, `verify` names the columns that changed.
-4. **Accept** an intended change explicitly (planned); the commit that changes the baseline file is the
-   record.
+4. **Accept** an intended change explicitly; the commit that changes the baseline file is the record.
 
 The baseline is a small, hash-only text file committed next to the code — no cell values — and the same
 logical data, with the same column names and logical types, gives the same fingerprint whether it arrives

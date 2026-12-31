@@ -19,7 +19,7 @@ from icecrown._errors import (
     SourceError,
     UnsupportedDataError,
 )
-from icecrown._gate import VerifyResult, freeze, verify
+from icecrown._gate import VerifyResult, accept, freeze, verify
 from icecrown._soul import CaptureOptions, Column, Soul
 
 __version__: str = _version("icecrown")
@@ -42,6 +42,7 @@ __all__ = [
     "UnsupportedDataError",
     "VerifyResult",
     "__version__",
+    "accept",
     "freeze",
     "verify",
 ]

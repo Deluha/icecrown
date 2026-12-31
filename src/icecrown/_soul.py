@@ -35,7 +35,7 @@ from icecrown._versions import FINGERPRINT_SPEC_VERSION, STORE_FORMAT_VERSION
 _MOST_PLACES = 15
 _HASH = re.compile(r"[0-9a-f]{64}")
 _LOGICAL_TYPES = frozenset(logical.value for logical in LogicalType)
-_REMEDY = "Restore the file from version control, or freeze the snapshot again."
+_REMEDY = "Restore the file from version control, or delete it and freeze the snapshot again."
 _JSON_TYPES = {
     dict: "an object with keys and values",
     list: "an array",
@@ -417,11 +417,11 @@ class Node(NamedTuple):
     def require_version(self, key: str, what: str, known: int) -> None:
         version = self.child(key).read(int)
         if version != known:
-            remedy = "Freeze the snapshot again."
+            remedy = "Delete the file and freeze the snapshot again."
             if version > known:
                 remedy = (
-                    "Upgrade Project Icecrown to a release that reads it, or freeze the snapshot "
-                    "again."
+                    "Upgrade Project Icecrown to a release that reads it, or delete the file and "
+                    "freeze the snapshot again."
                 )
             msg = (
                 f"The baseline file follows version {version} of the {what}, and this release of "

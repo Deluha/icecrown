@@ -4,8 +4,8 @@
 or pull request, and see which columns changed. Naming the rows and values that moved is planned.
 
 ```{note}
-Project Icecrown is in development, and nothing is released yet. `freeze` and `verify` are usable from
-Python: see the [user guide](user-guide.md). The plan is in the repository's `ROADMAP.md`.
+Project Icecrown is in development, and nothing is released yet. `freeze`, `verify` and
+`accept` are usable from Python: see the [user guide](user-guide.md). The plan is in the repository's `ROADMAP.md`.
 ```
 
 The baseline is a small, hash-only text file committed next to the code, and the same logical data,

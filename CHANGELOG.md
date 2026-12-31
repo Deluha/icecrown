@@ -20,7 +20,8 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   Python API: `freeze`, `verify` and its `VerifyResult`, `Soul` with its `Column` and `CaptureOptions`,
   and the exceptions under `IcecrownError`; the pandas adapter, behind the `pandas` extra; and the
   optional frozen copy of the values. The [user guide](docs/user-guide.md) covers them.
-- Phase 2, Gunship Battle, so far: `freeze` and `verify` take a reference to a Parquet or CSV file, such
+- Phase 2, Gunship Battle, so far: `accept`, which replaces a baseline and keeps each recorded option that
+  is not given; `freeze` and `verify` take a reference to a Parquet or CSV file, such
   as `"exports/orders.parquet"`, where they take a table, parse the columns of a CSV file only to the
   types that `schema` declares, and refuse one that ends inside a quoted value; the SQL source, behind
   the `sql` extra, which reads a table (`"sql:sales.orders"`) or the result of a query file

@@ -1,6 +1,6 @@
 # Store format
 
-Version 1. This page defines the folder that `freeze` writes and `verify` reads. A change to anything
+Version 1. This page defines the folder that `freeze` and `accept` write and `verify` reads. A change to anything
 here is a new store-format version; what that means for an existing baseline is in the
 [compatibility promise](../compatibility.md#the-two-format-versions).
 
@@ -192,4 +192,5 @@ Two types have no such replacement, and a copy with a column of either is refuse
 
 A copy is checked each time it is read: the content fingerprint of its values, under the options of the
 baseline, must be the one in the baseline, and its row hashes must be those of its rows. A copy left
-behind by a branch switch is therefore reported, unless the two fingerprints are equal.
+behind by a branch switch or an interrupted `accept` is therefore reported, unless the two fingerprints
+are equal.
