@@ -8,8 +8,8 @@ with one function, `read(target, request) -> pyarrow.Table`:
 - `request` is the `Request` of `_sources/__init__.py`: the declared types, whether the row order counts,
   and the name of the environment variable that holds a URL.
 - It raises `SourceError` for what it cannot read, `ConfigError` for a missing extra or environment
-  variable, and `UnsupportedDataError` for a type that it cannot
-  represent.
+  variable, and `UnsupportedDataError` for a type that it cannot represent. Wrap or drop the original
+  error as in [conventions.md](../conventions.md#error-handling).
 
 1. **Ask first** if the source needs a new runtime dependency; an optional extra is the default.
 2. Read the source registry and one existing adapter in `src/icecrown/_sources/`
