@@ -122,8 +122,8 @@ Accepted as proposed (owner, 2026-11-25):
 | Phase | Status | Pull request |
 |---|---|---|
 | 0 — Light's Hammer: foundation and guidance | Merged | [#2](https://github.com/Deluha/icecrown/pull/2) |
-| 1 — Frostmourne: soul capture and the Frozen Throne | In review | [#10](https://github.com/Deluha/icecrown/pull/10) |
-| 2 — Gunship Battle: sources, the command and the basic gate | Not started | |
+| 1 — Frostmourne: soul capture and the Frozen Throne | Merged | [#10](https://github.com/Deluha/icecrown/pull/10) |
+| 2 — Gunship Battle: sources, the command and the basic gate | In progress | |
 | 3 — Lord Marrowgar: findings and schema diff | Not started | |
 | 4 — Blood Prince Council: row and value diff | Not started | |
 | 5 — Deathbringer Saurfang: the full gate | Not started | |
@@ -137,7 +137,10 @@ is merged. Kick-off prompt: "Implement Phase N of `ROADMAP.md` following its Run
 
 1. **Read.** This file, then (from Phase 1 on) `CLAUDE.md` and the skill; from Phase 1 on, route each
    commit through the skill's workflow file.
-2. **Sign-off first.** A sign-off item with a *proposed* or *revised* default is already accepted and is
+2. **Sign-off first.** From Phase 2 to the end of v0.1 the owner delegates the sign-off to the session
+   (owner, 2026-12-31): it keeps the accepted defaults, decides the open items itself and records them
+   as below, marked "delegated". The owner reviews them in the pull request. Two things stay with the
+   owner: a new runtime dependency or change of scope, and a release. Without that delegation: A sign-off item with a *proposed* or *revised* default is already accepted and is
    not asked again. Present the remaining items — those with no default, and the concrete form of the
    accepted ones (signatures, file layouts with sample content, sample output) — to the owner and wait
    for confirmation before writing code. Record each confirmed decision under the phase, dated, in the
@@ -455,6 +458,68 @@ Decided (owner, 2026-12-23):
   do not show what a driver returns. The opt-in job needs a new workflow, a PostgreSQL driver among the
   development dependencies, and an exception to R5; the commit that adds the job writes that exception
   into the rule and every place that repeats it.
+
+Decided (delegated, 2026-12-31):
+
+- **References.** A source reference is one string: `orders.parquet`, `orders.csv`, `monthly.sql` (a
+  query file) or `sql:orders` (a table or view, `sql:sales.orders` with its schema). `parquet:`, `csv:`
+  and `sql:` name the source where the suffix does not. A reference with a URI scheme (`s3://…`) is
+  refused. The API takes a reference, as a string or a path, wherever it takes a table. A relative path
+  starts at the working directory in the API and at the folder of `icecrown.toml` in the command.
+- **Adapter contract.** An adapter is one module, `_sources/_<name>.py`, with one function
+  `read(target, request) -> pyarrow.Table`; the registry in `_sources/__init__.py` maps its name and its
+  file suffix to it, and imports it when it is first used. The table carries the record batches: a
+  fingerprint needs whole columns, so an iterator would only be collected again. `request` holds what
+  an adapter may need: the declared types, whether the row order counts, and the name of the environment
+  variable with the URL. An adapter raises `SourceError` for what it cannot read, and
+  `UnsupportedDataError` for a type that it cannot represent.
+- **CSV parsing.** Fixed, with no options: UTF-8 (a byte-order mark is skipped), comma, double quotes
+  doubled inside a value, line breaks allowed inside quotes, a header row with the column names. Every
+  field is read as text, and a declared column is then parsed from its text. An empty field is the empty
+  string in a text column and a missing value in a column declared as another type; no other text means
+  "missing". A blank line is a row with one empty field, so it is refused in a file with more columns
+  instead of being skipped. Another dialect is read with pyarrow or pandas and passed as a table. The
+  baseline already records the declared types, and every other column is text, so the format of the
+  baseline file does not change.
+- **SQL.** The types follow the values that the driver returns, for a table as for a query. A column whose
+  values have more than one type, or a type with no Arrow counterpart, is refused with the advice to
+  cast it in the query. The transaction is always rolled back. A snapshot with `row_order` needs a query
+  file with an `ORDER BY` outside any parenthesis. An error of the driver is reported by its class and
+  its code alone, because its text can hold the URL or a cell value.
+- **`icecrown.toml`.** Read from the working directory or from `--config`. The file is the whole
+  declaration: an option that it leaves out has its default, and one that disagrees with the baseline is
+  an error until the snapshot is accepted again. An unknown key is an error. The baselines are in
+  `.icecrown/` beside the file.
+
+  ```toml
+  [snapshots.orders]
+  source = "exports/orders.csv"
+  schema = { order_id = "int64", amount = "decimal128(12, 2)", day = "date32[day]" }
+
+  [snapshots.ledger]
+  source = "exports/ledger.parquet"
+  rounding = { balance = 6 }
+  row_order = true          # default false
+  column_order = true       # default false
+  nan_is_null = false       # default true
+  column_fingerprints = false  # default true
+  frozen_copy = true        # default false
+
+  [snapshots.monthly]
+  source = "queries/monthly.sql"
+  url_env = "WAREHOUSE_URL"  # default ICECROWN_DB_URL
+  ```
+
+- **Command.** `icecrown freeze NAME`, `icecrown verify NAME`, `icecrown accept NAME` and
+  `icecrown status`, each with `--config PATH` and `--quiet`/`-q`; `icecrown --version`. `NAME` is a
+  snapshot of `icecrown.toml`. `--quiet` leaves only errors, so drift shows in the exit code alone.
+  `--format` and `--output` come with the reports (Phase 6), and a run without a name in Phase 7.
+- **`accept`.** It takes the arguments of `freeze` and returns the new soul. An option that is left out
+  keeps the value of the baseline it replaces; without a baseline it raises `BaselineNotFoundError`.
+- **Errors.** Two new classes: `ConfigError` (exit code 2) for `icecrown.toml`, a malformed reference, an
+  environment variable that is not set and a missing extra; `SourceError` (exit code 4) for a source that
+  cannot be read. `UnsupportedDataError` also exits with 4. Every other `IcecrownError` exits with 2,
+  apart from the missing baseline.
 
 ### Phase 3 — Lord Marrowgar: findings and schema diff
 

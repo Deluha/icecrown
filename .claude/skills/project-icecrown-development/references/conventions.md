@@ -84,7 +84,7 @@ no prompt appears.
   hierarchy is part of the compatibility promise.
 - A message has the shape in [style.md](style.md#console-messages).
 - A message never holds a secret (a connection URL, a token) and, by default, no cell value.
-- Third-party exceptions are wrapped at the boundary: `raise SourceReadError(...) from err`.
+- Third-party exceptions are wrapped at the boundary: `raise SourceError(...) from err`.
 - No bare `except`, no `except Exception: pass`. Catch the narrowest type.
 - Validate input at the public boundary; private code may assume valid input.
 
