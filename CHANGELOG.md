@@ -22,7 +22,9 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   optional frozen copy of the values. The [user guide](docs/user-guide.md) covers them.
 - Phase 2, Gunship Battle, so far: `freeze` and `verify` take a reference to a Parquet or CSV file, such
   as `"exports/orders.parquet"`, where they take a table, and parse the columns of a CSV file only to the
-  types that `schema` declares; their argument `url_env`, for the SQL source to come; and the exceptions
-  `ConfigError` and `SourceError`.
+  types that `schema` declares; the SQL source, behind the `sql` extra, which reads a table
+  (`"sql:sales.orders"`) or the result of a query file (`"queries/monthly.sql"`) in a transaction that is
+  rolled back, with the URL of the database only in an environment variable, `ICECROWN_DB_URL` or the one
+  that the argument `url_env` names; and the exceptions `ConfigError` and `SourceError`.
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main

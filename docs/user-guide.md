@@ -14,13 +14,14 @@ pip install icecrown
 ```
 
 The only runtime dependency is `pyarrow`. DataFrames need the optional extra for pandas:
-`pip install "icecrown[pandas]"`.
+`pip install "icecrown[pandas]"`. A [database](#databases) needs `pip install "icecrown[sql]"` and the
+driver of the database.
 
 ## Freeze and verify
 
 `freeze` records the fingerprints of a table as the baseline of a snapshot, and `verify` compares
 another table with it. Both take a `pyarrow.Table`, a `pandas.DataFrame` or a
-[reference to a file](#files).
+[reference to a file or a database](#references).
 
 ```python
 import icecrown
@@ -63,7 +64,7 @@ that line yourself.
 | `index` | `None` | Whether the [index of a DataFrame](#dataframes) is data |
 | `column_fingerprints` | `True` | Whether to record a fingerprint of each column, which names the columns that changed |
 | `frozen_copy` | `False` | Whether to keep the values too, in `.icecrown/frozen/`, which [`.gitignore`](#what-to-commit) keeps out of version control; it [holds your data](#what-the-store-reveals) |
-| `url_env` | `None` | For a [reference](#files) to a database, which is planned: the name of the environment variable that holds the URL, never the URL itself. A file does not need it |
+| `url_env` | `None` | For a reference to a [database](#databases): the name of the environment variable that holds the URL, never the URL itself. `None` means `ICECROWN_DB_URL` |
 | `directory` | `".icecrown"` | The store folder |
 
 `verify` uses the options that the baseline recorded, so it needs only the table, the name and the
@@ -125,7 +126,7 @@ surprise:
   column of a DataFrame `frame["paid_at"].dt.tz_convert("Europe/Paris")`. Convert an `object` column with
   `pandas.to_datetime(frame["paid_at"], utc=True)` first.
 
-### Files
+### References
 
 A reference is a string or a path that names the data, in place of the table:
 
@@ -134,7 +135,7 @@ icecrown.freeze("exports/orders.parquet", "orders")
 icecrown.verify("exports/orders.parquet", "orders")
 ```
 
-The suffix says how to read the file, in upper or lower case. Where the suffix is another one, put the name
+The suffix says how to read a file, in upper or lower case. Where the suffix is another one, put the name
 of the source in front, in a string: `"parquet:exports/orders.dat"`. A relative path starts at the working
 directory.
 
@@ -142,6 +143,7 @@ directory.
 |---|---|---|
 | `parquet` | `.parquet` | One Parquet file, with every column that it holds |
 | `csv` | `.csv` | One [CSV file](#csv-files), as text apart from the columns that `schema` declares |
+| `sql` | `.sql` | The result of the query in the file, or, as `"sql:orders"`, a table of a [database](#databases) |
 
 Only local files are read: a reference with a URI scheme, such as `s3://`, is refused. Download the file
 first. pandas writes an index other than the default one into a Parquet file as a column, so it counts as
@@ -186,6 +188,53 @@ and `float16` columns cannot be parsed from text.
 
 When a value does not fit, `freeze` raises a `DeclaredSchemaError`, and `verify` reports the column as
 unfit.
+
+### Databases
+
+A database is read through SQLAlchemy, so it needs the `sql` extra and the driver of the database. A
+reference is a query file or, in a string, a table or view, with its schema in front if that is not the
+default one:
+
+```python
+icecrown.freeze("queries/monthly.sql", "monthly")
+icecrown.freeze("sql:sales.orders", "orders", url_env="WAREHOUSE_URL")
+```
+
+The URL of the database, such as `postgresql+psycopg://user:password@host/shop`, comes only from an
+environment variable: `ICECROWN_DB_URL`, or the one that `url_env` names. It is never written to a baseline
+or shown in an error. An error of the database is reported by its class and code alone, because its text can
+hold the URL or a value: run the query in another client to see the text.
+
+A query file is UTF-8 and holds one `SELECT` statement, which is run as it is written, without parameters.
+Reading happens in one transaction, which is always rolled back. That is no protection from a query that
+ends the transaction itself, or from a database that commits some statements at once, as MySQL does with
+`CREATE TABLE`: use an account that may only read.
+
+With `row_order=True` the reference has to be a query file with an `ORDER BY` outside any parenthesis,
+because a database returns the rows of a table in any order. Order by columns that are unique together, or
+rows that tie can still change places.
+
+The type of a column follows the values that the driver returns, for a table as for a query:
+
+| Python type of the values | Arrow type |
+|---|---|
+| `bool`, `float`, `str` | `bool`, `double`, `string` |
+| `int` | `int64`; a larger integer is refused |
+| `bytes`, `bytearray`, `memoryview` | `binary` |
+| `Decimal` | `decimal128(38, s)`, or `decimal256(76, s)` when that is too small, with the most decimal places among the values as `s`; NaN and infinity are refused |
+| `date` | `date32[day]` |
+| `datetime` | `timestamp[us]`, or `timestamp[us, tz=UTC]` with a time zone |
+| `time` without a time zone | `time64[us]` |
+| `timedelta` | `duration[us]` |
+| `uuid.UUID` | `string` |
+
+A column with values of another type, such as JSON or an array, or of more than one type, is refused: cast it
+in a query file, for example to text. Three things can surprise:
+
+- **A column without any value** has no type. When it can be empty at times, declare its type with `schema`.
+- **SQLite** has no type for a date, a timestamp or a decimal: its driver returns the text or number that is
+  stored.
+- **Another driver** for the same database can return other types, and then the fingerprint differs.
 
 ### DataFrames
 

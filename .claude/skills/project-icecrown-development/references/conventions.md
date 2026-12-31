@@ -29,7 +29,9 @@ summaries or example files. Scribe notes stay outside the repository tree. *Chec
 
 **R5 — The core is offline, and so are the tests.** No network call anywhere in `src/`. A database is
 reached only through a connection the user supplies. Tests run with sockets disabled
-(`pytest-socket`); none touches a live database. *Checked:* C3, and `--disable-socket` in the pytest
+(`pytest-socket`); none touches a live database. One exception (owner, 2026-12-23): the opt-in PostgreSQL
+job, [`ci-postgres.yml`](qa-and-ci.md#ci-workflows), runs `tests/postgres/` against a database in its own
+container, and is never part of the `CI gate`. *Checked:* C3, and `--disable-socket` in the pytest
 configuration.
 
 **R6 — Format changes are versioned.** The store-format version (file layout) and the

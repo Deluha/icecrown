@@ -1,0 +1,57 @@
+# The SQL source against a real PostgreSQL: opt-in, and never part of the CI gate. It is the one
+# exception to the rule that tests are offline (R5), described in
+# .claude/skills/project-icecrown-development/references/qa-and-ci.md.
+name: ci-postgres
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_COLOR: "1"
+  UV_NO_PROGRESS: "1"
+
+jobs:
+  postgres:
+    name: PostgreSQL (opt-in)
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || contains(github.event.pull_request.labels.*.name, 'postgres')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18.4@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
+        env:
+          # No password to keep: the server lives as long as the job, on its runner alone.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready --username postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          python-version: "3.15"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install the locked environment with the PostgreSQL driver
+        run: uv sync --frozen --group postgres
+      - name: Run the PostgreSQL tests
+        run: uv run --frozen --group postgres pytest tests/postgres
+        env:
+          ICECROWN_TEST_POSTGRES_URL: postgresql+psycopg://postgres@127.0.0.1:5432/postgres

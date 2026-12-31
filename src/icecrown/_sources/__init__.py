@@ -56,15 +56,19 @@ class Adapter:
     Attributes:
         module: The module that reads the source, imported when it is first used.
         suffix: The file suffix that means this source, in lower case.
+        has_tables: Whether the source also has tables: what follows the name of the source and has
+            another suffix is then the name of a table, and not a path.
     """
 
     module: str
     suffix: str
+    has_tables: bool = False
 
 
 ADAPTERS = {
     "parquet": Adapter("icecrown._sources._parquet", ".parquet"),
     "csv": Adapter("icecrown._sources._csv", ".csv"),
+    "sql": Adapter("icecrown._sources._sql", ".sql", has_tables=True),
 }
 """The registry: every source that a reference can name."""
 
@@ -74,7 +78,8 @@ def read_table(table: object, *, index: bool | None, request: Request) -> pa.Tab
 
     Args:
         table: A `pyarrow.Table`, which comes back as it is, a `pandas.DataFrame`, or a reference:
-            a string or a path, relative to the working directory.
+            a string or a path, relative to the working directory, or `sql:` and the name of a
+            table.
         index: Whether the index of a DataFrame is data; None when the caller did not say. It has no
             effect on anything else.
         request: What the adapter of a reference may need.
@@ -83,8 +88,10 @@ def read_table(table: object, *, index: bool | None, request: Request) -> pa.Tab
         UnsupportedDataError: If the table is none of these, or holds what Arrow cannot hold
             exactly.
         OptionError: If a DataFrame has an index other than the default one and `index` is None, or
-            if the request has a `url_env` and the table is not a reference.
-        ConfigError: If the reference is malformed or names no known source.
+            if the request has a `url_env` and the table is not a reference, or if the row order
+            counts and a database does not state one.
+        ConfigError: If the reference is malformed or names no known source, or if the source needs
+            an extra or an environment variable that is missing.
         SourceError: If the source cannot be read.
     """
     if isinstance(table, (str, os.PathLike)):
@@ -112,16 +119,18 @@ def read_table(table: object, *, index: bool | None, request: Request) -> pa.Tab
     raise UnsupportedDataError(msg)
 
 
-def parse_reference(reference: str | os.PathLike[str], folder: Path) -> tuple[Adapter, Path]:
-    """Return the adapter that a reference names, and the path that the adapter is to read.
+def parse_reference(reference: str | os.PathLike[str], folder: Path) -> tuple[Adapter, Path | str]:
+    """Return the adapter that a reference names, and what the adapter is to read.
+
+    That is a path, or a string with the name of a table.
 
     Args:
         reference: A path, whose suffix names the source; or, in a string, the name of a source, a
-            colon and a path.
+            colon and a path or, if the source has tables, the name of a table.
         folder: Where a relative path starts.
 
     Raises:
-        ConfigError: If the reference has a URI scheme, or names no known source.
+        ConfigError: If the reference has a URI scheme, or names no known source or no table.
     """
     # No message quotes the reference, because it may be the URL of a database.
     text = os.fsdecode(reference)
@@ -132,9 +141,18 @@ def parse_reference(reference: str | os.PathLike[str], folder: Path) -> tuple[Ad
     if _URI_SCHEME.search(text):
         msg = (
             "The reference has a URI scheme, and only local files are read. Download the data, and "
-            "give the path of the file."
+            "give the path of the file. The URL of a database belongs in an environment variable."
         )
         raise ConfigError(msg)
+    if adapter is not None and adapter.has_tables and not text.lower().endswith(adapter.suffix):
+        if not all(text.split(".")):
+            msg = (
+                f'The reference has no name of a table after "{name}:", or a part of the name is '
+                f'empty. Give the name, with its schema if it needs one, as in "{name}:orders" or '
+                f'"{name}:sales.orders".'
+            )
+            raise ConfigError(msg)
+        return adapter, text
     path = folder / text
     if adapter is None:
         suffix = path.suffix.lower()

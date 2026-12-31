@@ -674,9 +674,31 @@ def test_a_reference_names_an_adapter_and_a_path(reference: Any, path: str) -> N
     assert parse_reference(reference, DATA) == (ADAPTERS["parquet"], DATA / path)
 
 
+@pytest.mark.parametrize(
+    ("reference", "target"),
+    [
+        ("sql:orders", "orders"),
+        ("sql:sales.orders", "sales.orders"),
+        ("sql:sales.Orders 2026", "sales.Orders 2026"),
+        ("monthly.sql", DATA / "monthly.sql"),
+        ("sql:queries/monthly.SQL", DATA / "queries/monthly.SQL"),
+        (Path("monthly.sql"), DATA / "monthly.sql"),
+    ],
+)
+def test_a_sql_reference_names_a_table_or_a_query_file(reference: Any, target: Any) -> None:
+    assert parse_reference(reference, DATA) == (ADAPTERS["sql"], target)
+
+
+@pytest.mark.parametrize("reference", ["sql:", "sql:.orders", "sql:sales.", "sql:a..b"])
+def test_a_sql_reference_without_a_table_is_refused(reference: str) -> None:
+    with pytest.raises(ConfigError, match="no name of a table"):
+        parse_reference(reference, DATA)
+
+
 @pytest.mark.parametrize("reference", ["{}/x.parquet", "parquet:{}/x.dat"])
 def test_an_absolute_path_ignores_the_folder(tmp_path: Path, reference: str) -> None:
     _, path = parse_reference(reference.format(tmp_path), DATA)
+    assert isinstance(path, Path)
     assert path.parent == tmp_path
 
 
@@ -688,6 +710,8 @@ def test_an_absolute_path_ignores_the_folder(tmp_path: Path, reference: str) -> 
         f"parquet://{SECRET}/orders.parquet",
         f"file:///{SECRET}/orders.parquet",
         f"postgresql+psycopg://ann:{SECRET}@host/orders",
+        f"sql:postgresql://ann:{SECRET}@host/orders",
+        f"sql://ann:{SECRET}@host/orders",
         # A path object keeps one slash of the two.
         Path(f"https://ann:{SECRET}@host/orders.parquet"),
     ],

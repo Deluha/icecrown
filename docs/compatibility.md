@@ -10,6 +10,8 @@ announced.
 - The `icecrown` command: its commands, flags and exit codes.
 - The pytest plugin: the `frostmourne` fixture and the plugin's command-line options.
 - The `icecrown.toml` configuration schema.
+- What a [reference](user-guide.md#references) means, and the Arrow type that each
+  [value of a database](user-guide.md#databases) becomes.
 - The store format: the `.icecrown/` layout and the baseline-file format
   ([reference](reference/store-format.md)).
 - The fingerprint specification ([reference](reference/fingerprint-spec.md)).

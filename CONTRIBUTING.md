@@ -37,7 +37,8 @@ the docs build and workflow lint.
    [conventions](.claude/skills/project-icecrown-development/references/conventions.md#ask-first).
 2. Follow the [conventions](.claude/skills/project-icecrown-development/references/conventions.md#hard-rules)
    and the [style guide](.claude/skills/project-icecrown-development/references/style.md). Tests live
-   under `tests/` ([tests/README.md](tests/README.md)) and never touch the network.
+   under `tests/` ([tests/README.md](tests/README.md)) and never touch the network, apart
+   from the opt-in [PostgreSQL tests](tests/README.md#postgresql), which are never part of the `CI gate`.
 3. Update the documentation of what you changed, and add an entry under "Unreleased" in
    `CHANGELOG.md`. A change in a documented area without its doc fails the docs-sync check; write
    `[skip-docs]` on its own line in the commit body when there is genuinely nothing to document.

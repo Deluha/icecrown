@@ -152,7 +152,7 @@ is merged. Kick-off prompt: "Implement Phase N of `ROADMAP.md` following its Run
 6. **Stay in scope.** The scope rules bind every phase. A phase that finds an agreed item infeasible, or
    needs something not listed here, stops and asks the owner; it never narrows or widens scope itself.
 7. **Tests are offline.** No test touches the network or a live database. One exception (owner,
-   2026-12-23): the opt-in PostgreSQL job of Phase 2.
+   2026-12-23): the opt-in PostgreSQL job of Phase 2, `ci-postgres.yml`, never part of the `CI gate`.
 8. **Each phase ships something usable.** The package builds, installs and passes its tests from the
    built wheel at the end of every phase.
 
@@ -192,7 +192,8 @@ Design the phase follows:
   format versions) are imported, never hardcoded. R2 shared helpers are reused, never re-implemented;
   console output goes through the shared message helpers. R3 nothing non-deterministic in a fingerprint
   path. R4 no files the user didn't ask for; every test lives under `tests/`. R5 the core is offline and
-  tests are offline. R6 a store-format or fingerprint-spec change bumps its version, updates the published
+  tests are offline, apart from the opt-in PostgreSQL job of Phase 2 (*revised*, owner, 2026-12-23), which
+  is never part of the `CI gate`. R6 a store-format or fingerprint-spec change bumps its version, updates the published
   spec and its test vectors, and — from the 0.1.0 tag on — ships a migration or a clear "freeze again"
   error with a compatibility test. R7 docs move with the code. R8 entry points (CLI commands, the pytest
   plugin) hold only their flow; logic lives in private `_*.py` modules, and the public API is what

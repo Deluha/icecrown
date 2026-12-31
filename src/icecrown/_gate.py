@@ -107,9 +107,9 @@ def freeze(  # noqa: PLR0913  # the capture options, by keyword
     Nothing is written when anything is refused.
 
     Args:
-        table: The table to freeze, or a reference to it: the path of a Parquet or CSV file,
-            relative to the working directory, with `parquet:` or `csv:` in front when the suffix
-            is another one.
+        table: The table to freeze, or a reference to it: the path of a Parquet, CSV or
+            SQL query file, relative to the working directory, with `parquet:` or `csv:` in front
+            when the suffix is another one; or `sql:` and the name of a database table.
         name: The name of the snapshot, which names its files.
         schema: The Arrow type to convert each named column to before hashing.
         rounding: The number of decimal places, from 0 to 15, of each float column to round.
@@ -122,7 +122,7 @@ def freeze(  # noqa: PLR0913  # the capture options, by keyword
             cannot name the columns that changed.
         frozen_copy: Whether to keep the values as well, in a Parquet file beside the baseline.
         url_env: The name of the environment variable that holds the URL of a database, never the
-            URL itself. Only for a reference, and no source of today needs it.
+            URL itself. Only for a reference; None means `ICECROWN_DB_URL`.
         directory: The store folder, which is created if needed.
 
     Returns:
@@ -132,7 +132,8 @@ def freeze(  # noqa: PLR0913  # the capture options, by keyword
         SnapshotNameError: If the name is not one that the store format allows.
         BaselineExistsError: If the snapshot already has a baseline.
         OptionError: If an option is invalid or does not fit the table.
-        ConfigError: If the reference is malformed or names no known source.
+        ConfigError: If the reference is malformed or names no known source, or if a database needs
+            an extra or an environment variable that is missing.
         SourceError: If the source that the reference names cannot be read.
         UnsupportedDataError: If the table holds something that cannot be fingerprinted.
         DeclaredSchemaError: If a declared type is unsupported, or a column does not fit the type
@@ -217,7 +218,8 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
         BaselineFormatError: If the baseline file cannot be read.
         OptionError: If an option is invalid or differs from the recorded one, or if nothing says
             whether the index of a DataFrame is data.
-        ConfigError: If the reference is malformed or names no known source.
+        ConfigError: If the reference is malformed or names no known source, or if a database needs
+            an extra or an environment variable that is missing.
         SourceError: If the source that the reference names cannot be read.
         DeclaredSchemaError: If a declared type is unsupported.
         UnsupportedDataError: If the table holds something that cannot be fingerprinted.

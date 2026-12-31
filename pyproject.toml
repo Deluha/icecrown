@@ -65,6 +65,9 @@ dev = [
     { include-group = "test" },
     { include-group = "lint" },
 ]
+postgres = [
+    "psycopg[binary]>=3.2",
+]
 
 [tool.uv]
 default-groups = ["dev"]

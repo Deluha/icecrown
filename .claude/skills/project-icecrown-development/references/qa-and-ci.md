@@ -50,7 +50,12 @@ the docstrings of the names in `icecrown.__all__`. The local build command is in
 - The build backend is pinned for uv builds (`build-constraint-dependencies` in `pyproject.toml`), so
   a release never builds with an unreviewed hatchling.
 - Offline (R5): `--disable-socket` is in the pytest configuration; Unix sockets stay allowed for
-  local inter-process use. No test reaches a live database; SQL tests use in-memory SQLite.
+  local inter-process use. SQL tests use SQLite and synthetic result sets.
+- The one exception to R5 is `tests/postgres/`, which needs a real PostgreSQL. Its tests are skipped
+  unless `ICECROWN_TEST_POSTGRES_URL` is set, and enable sockets for themselves alone. The driver is in
+  the dependency group `postgres`, which no default sync installs. The opt-in job of `ci-postgres.yml`
+  runs them, never the `CI gate`; how to run them locally is in
+  [tests/README.md](../../../../tests/README.md#postgresql).
 - Warnings are errors; markers are strict; tests import in `importlib` mode.
 - Hypothesis: the `dev` profile locally, `ci` in CI (`HYPOTHESIS_PROFILE=ci`: derandomised, no
   example database, more examples).
@@ -84,6 +89,7 @@ at the top of each workflow.
 | `ci-pre-commit.yml` | pull request, push to `main` | Every pre-commit hook on all files, zizmor's online audits, the full-history secret scan |
 | `ci-docs-sync.yml` | pull request | `check_docs_sync.py` over the pull request's commits |
 | `ci-tests.yml` | pull request, push to `main` | The support matrix, the bound jobs, combined coverage, and `CI gate`, which fails unless the matrix, the lowest-bound job and coverage succeeded |
+| `ci-postgres.yml` | by hand; a pull request with the label `postgres`, when a label is added or a commit pushed | `tests/postgres/` against a PostgreSQL in a service container. Opt-in: not part of `CI gate` and not a required check |
 | `ci-build.yml` | pull request, push to `main` | The release tag check for the current version, sdist and wheel, `twine check --strict`, tests against the installed wheel with its extras on 3.11 and 3.15 |
 | `ci-docs.yml` | pull request, push to `main` | The documentation site, warnings as errors |
 | `codeql.yml` | pull request, push to `main`, weekly | CodeQL code scanning (Python and Actions) |
