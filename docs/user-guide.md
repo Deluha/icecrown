@@ -1,7 +1,7 @@
 # User guide
 
 ```{note}
-This guide grows with each phase of the roadmap. It will also cover which values changed.
+This guide grows with each phase of the roadmap.
 ```
 
 ## Installation
@@ -230,8 +230,8 @@ when neither side is a reference.
 
 ### Compare rows
 
-`diff` tells which rows of a table were added, removed and changed. A key says which rows belong
-together: a column, or a list of columns, whose values together identify a row.
+`diff` tells which rows of a table were added, removed and changed, and which of their values. A key says
+which rows belong together: a column, or a list of columns, whose values together identify a row.
 
 ```python
 diff = icecrown.diff("exports/main.parquet", "exports/branch.parquet", key="order_id")
@@ -240,8 +240,12 @@ print(diff)
 
 ```text
 diff: different. 1 row added, 1 row removed, 2 rows changed. 120 rows before, 120 rows after.
+  changed amount: 2 rows, largest move 4.5
+  changed status: 1 row
   added (warning): channel
 ```
+
+The columns with the most changed rows come first, at most ten of them.
 
 Without a key, rows are only counted, and a changed row counts once on each side:
 
@@ -260,15 +264,24 @@ name the others. A `TableDiff` is true when no row differs and no finding is bre
 | `key` | The names of the key columns |
 | `rows_before`, `rows_after` | The number of rows of each side |
 | `rows_added`, `rows_removed`, `rows_changed` | How many rows differ, or `None` when that is unknown |
+| `rows_within_tolerance` | How many more rows differ, but only within the [tolerances](#tolerances), or `None` |
+| `columns` | A `ColumnChange` for each column with a changed value; empty without a key |
 | `added`, `removed`, `changed` | An Arrow table with the key columns of those rows, or `None` without a key |
 
-These three tables hold values of your data; the text and the `repr` of a `TableDiff` never do. A string or
-binary column in them has the large Arrow type, such as `large_string`.
+A `ColumnChange` has the name of the `column`, the `count` of rows in which it changed, and in `moves` at
+most ten of these changes, the largest first. A `Move` has the values of the `key`, the value `before` and
+`after`, each a pyarrow scalar, and the `size`: the distance between two numbers, or between two timestamps
+in seconds. It is `None` for another type, and where one of the two is a null or a NaN.
 
-`rows_changed` is `None` without a key. When a key column is missing on one side, or has another type
-there, or when the two sides share no column, the rows are not compared: all three counts and all three
-tables are `None`, and the breaking finding `uncompared` says so. A key that is null in a row, or that two
-rows of a side share, raises an `OptionError` with the number of such rows.
+The three tables and the moves hold values of your data. The text and the `repr` of a `TableDiff` never do,
+but the size of a move, which both the text and the `repr` of a `Move` give, is derived from two values: a
+move from 0 gives the value away. A string or binary value has the large Arrow type, such as `large_string`.
+
+`rows_changed` and `rows_within_tolerance` are `None` without a key. When a key column is missing on one
+side, or has another type there, or when the two sides share no column, the rows are not compared: the
+counts of differing rows and the three tables are `None`, and the breaking finding `uncompared` says so. A
+key that is null in a row, or that two rows of a side share, raises an `OptionError` with the number of such
+rows.
 
 To compare with a baseline, freeze it with `frozen_copy=True`, because a baseline file holds no rows. Its
 `Soul` as the first side then stands for the [frozen copy](#options) in `directory`:
@@ -283,6 +296,44 @@ The table is captured with the options of the soul, so a change that rounding hi
 difference here either. `schema`, `rounding` and `nan_is_null` are therefore refused beside a soul. For two
 tables or [references](#references) they apply to both sides, and a [CSV file](#csv-files) needs `schema` to
 be compared as anything but text. `index` and `url_env` work as for `diff_schema`.
+
+#### Tolerances
+
+`tolerances` says how far the values of a column may move before they count as changed. It needs a key:
+
+```python
+diff = icecrown.diff(
+    "exports/main.parquet",
+    "exports/branch.parquet",
+    key="order_id",
+    tolerances={
+        "amount": icecrown.Tolerance(absolute=0.01),
+        "rate": icecrown.Tolerance(relative=1e-6),
+    },
+)
+```
+
+```text
+diff: equal. 120 rows.
+  within tolerance: 3 rows
+```
+
+- **A value passes** when it is within the `absolute` *or* the `relative` tolerance. Both are 0 unless given.
+  The relative one is a part of the value before: with 0.01, a value of 200 may move by 2, and one of 0 not
+  at all.
+- **A row is changed** when any of its values is. A row that differs only within the tolerances is no
+  difference, and is counted apart.
+- **Integers, floats, decimals and timestamps** can have a tolerance. For a timestamp `absolute` is in seconds
+  and `relative` is refused. A tolerance for another type, for a key column or for a column that neither side
+  has raises an `OptionError`. A column that has another type on one side only is a finding instead.
+  A column of nulls alone may have a tolerance, whatever it holds on other days.
+- **A null, a NaN and an infinity never pass**, whatever the tolerance. They still equal themselves, and a NaN
+  equals a null unless `nan_is_null` is off.
+- **The limit itself passes.** Integers, decimals and timestamps are compared exactly, and a limit given as a
+  float counts as the number that it is written as. Floats are compared as such, so a difference that lies
+  exactly on the limit may go either way: between 1.1 and 1.2 it is a little less than 0.1.
+- **With `rounding`**, two values are equal when they round to the same number, or when the unrounded values
+  are within the tolerance.
 
 ### Refused columns
 

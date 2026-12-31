@@ -45,6 +45,8 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
 - Phase 4, Blood Prince Council: `diff` and its `TableDiff`
   [compare the rows](docs/user-guide.md#compare-rows) of two tables or references, or of the frozen copy of
   a soul and a table. With a key they tell which rows were added, removed and changed; without one they
-  count the rows that appeared and disappeared.
+  count the rows that appeared and disappeared. For each changed column, a `ColumnChange` has the number of
+  rows and the largest changes, each a `Move`. A [`Tolerance`](docs/user-guide.md#tolerances), absolute or
+  relative, says how far the values of an integer, float, decimal or timestamp column may move.
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main

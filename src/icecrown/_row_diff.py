@@ -1,4 +1,4 @@
-"""The row diff: which rows of two tables were added, removed or changed.
+"""The row diff: which rows of two tables were added, removed or changed, and in which columns.
 
 Rows are matched by looking up the hash of the key and compared by the hash of the row, and neither
 hash leaves this module. Nothing here joins tables with pyarrow: its thread pools made the
@@ -33,6 +33,14 @@ from icecrown._schema_diff import (
 )
 from icecrown._soul import CaptureOptions, Soul
 from icecrown._types import LogicalType
+from icecrown._value_diff import (
+    ColumnChange,
+    Tolerance,
+    compare_column,
+    declared_tolerances,
+    describe,
+    require_tolerant,
+)
 
 if TYPE_CHECKING:
     import os
@@ -52,14 +60,15 @@ _SELECTABLE = {
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TableDiff:
-    """What `diff` found: how the columns of two tables differ, and which rows do.
+    """What `diff` found: how the columns of two tables differ, and which rows and values do.
 
     It is true in a condition when no row differs and no finding is breaking, and its text is a
-    short report. Neither the text nor the `repr` holds a key or another cell value.
+    short report. Neither the text nor the `repr` holds a key or another cell value; the size of the
+    largest move, which the text gives, is derived from two of them.
 
-    A count is None when it is unknown: all three when the rows were not compared, which a finding
-    of the kind `uncompared` then says, and `rows_changed` also without a key, because a changed row
-    then counts as one removed and one added.
+    A count is None when it is unknown: all of them when the rows were not compared, which a finding
+    of the kind `uncompared` then says, and without a key all but `rows_added` and `rows_removed`,
+    because a changed row then counts as one removed and one added.
 
     Attributes:
         findings: Each difference that is not one of a row, and what else there is to know.
@@ -68,7 +77,12 @@ class TableDiff:
         rows_after: The number of rows of the second table.
         rows_added: How many rows only the second table has.
         rows_removed: How many rows only the first table has.
-        rows_changed: How many rows have the same key in both tables and another value.
+        rows_changed: How many rows have the same key in both tables and another value, beyond the
+            tolerance of its column.
+        rows_within_tolerance: How many other rows have the same key and differ only within the
+            tolerances. They are no difference.
+        columns: What changed in each column with a changed value, in the order of the first table.
+            Empty without a key.
         added: The key columns of the added rows, in the order of the second table. None without a
             key or when the rows were not compared, as for the two below.
         removed: The key columns of the removed rows, in the order of the first table.
@@ -82,6 +96,8 @@ class TableDiff:
     rows_added: int | None = None
     rows_removed: int | None = None
     rows_changed: int | None = None
+    rows_within_tolerance: int | None = None
+    columns: tuple[ColumnChange, ...] = ()
     added: pa.Table | None = field(default=None, repr=False)
     removed: pa.Table | None = field(default=None, repr=False)
     changed: pa.Table | None = field(default=None, repr=False)
@@ -93,14 +109,19 @@ class TableDiff:
         return not rows_differ and not breaks
 
     def __str__(self) -> str:
-        """Return the report: the outcome with the counts of rows, then the findings.
+        """Return the report: the outcome with the counts of rows, the changes, then the findings.
 
-        Each kind names at most ten columns, and at most ten warnings and ten notes follow, with a
-        count of the rest. A name or a sentence of more than 300 characters loses its middle. An
+        The ten columns that changed most have a line each, with a count of the rest. Each kind of
+        finding names at most ten columns, and at most ten warnings and ten notes follow, with a
+        count of the rest. A line or a name of more than 300 characters loses its middle. An
         unprintable character, such as a line break in a column name, is escaped.
         """
+        details = describe(self.columns)
+        if self.rows_within_tolerance:
+            details.append(f"  within tolerance: {counted(self.rows_within_tolerance, 'row')}")
         if self:
-            return render(f"diff: equal. {counted(self.rows_after, 'row')}.", self.findings)
+            headline = f"diff: equal. {counted(self.rows_after, 'row')}."
+            return render(headline, self.findings, details)
         # Without a key, a row that seems new may be one that changed.
         added, removed = ("added", "removed") if self.key else ("appeared", "disappeared")
         counts = {added: self.rows_added, removed: self.rows_removed, "changed": self.rows_changed}
@@ -111,7 +132,7 @@ class TableDiff:
             f"{counted(self.rows_before, 'row')} before, {counted(self.rows_after, 'row')} after"
         )
         parts = ["diff: different", *([differ] if differ else []), sizes]
-        return render(f"{'. '.join(parts)}.", self.findings)
+        return render(f"{'. '.join(parts)}.", self.findings, details)
 
 
 def diff(  # noqa: PLR0913  # the capture options, by keyword
@@ -119,6 +140,7 @@ def diff(  # noqa: PLR0913  # the capture options, by keyword
     after: pa.Table | pd.DataFrame | str | os.PathLike[str],
     *,
     key: str | Sequence[str] | None = None,
+    tolerances: Mapping[str, Tolerance] | None = None,
     schema: pa.Schema | None = None,
     rounding: Mapping[str, int] | None = None,
     nan_is_null: bool | None = None,
@@ -128,9 +150,9 @@ def diff(  # noqa: PLR0913  # the capture options, by keyword
 ) -> TableDiff:
     """Compare the rows of two tables.
 
-    With a key, the diff tells which rows were added, removed and changed. Without one it counts
-    the rows that appeared and disappeared. Only columns that both sides have with the same logical
-    type take part; the findings name the others.
+    With a key, the diff tells which rows were added, removed and changed, and which of their values
+    changed. Without one it counts the rows that appeared and disappeared. Only columns that both
+    sides have with the same logical type take part; the findings name the others.
 
     Args:
         before: The table to compare with, a reference to it as for `freeze`, or a soul, which
@@ -139,6 +161,8 @@ def diff(  # noqa: PLR0913  # the capture options, by keyword
         after: The table that may have changed, or a reference to it.
         key: The name of the column, or the names of the columns, whose values together identify a
             row. No row may lack one, and no two rows of a side may share them.
+        tolerances: How far the values of a column may move, by the name of the column. Only with a
+            key, and only for integers, floats, decimals and timestamps. The unrounded values count.
         schema: The Arrow type to convert each named column of both sides to. Like the two options
             below, it is refused beside a soul, which has recorded it.
         rounding: The number of decimal places, from 0 to 15, of each float column to round before
@@ -155,9 +179,10 @@ def diff(  # noqa: PLR0913  # the capture options, by keyword
 
     Raises:
         OptionError: If an option is invalid, names a column that neither side has, or is given
-            beside a soul that recorded it; if a key is null or not unique on a side; if `url_env`
-            is given and no side is a reference; or if nothing says whether the index of a DataFrame
-            is data.
+            beside a soul that recorded it; if a tolerance is given without a key, for a key column
+            or for a type that cannot have it; if a key is null or not unique on a side; if
+            `url_env` is given and no side is a reference; or if nothing says whether the index of a
+            DataFrame is data.
         DeclaredSchemaError: If a declared type is unsupported.
         SnapshotNameError: If the name of the soul is not one that the store format allows.
         FrozenCopyError: If the soul has no frozen copy in `directory`, or not one that can be
@@ -175,6 +200,7 @@ def diff(  # noqa: PLR0913  # the capture options, by keyword
         )
         raise UnsupportedDataError(msg)
     names = _key_names(key)
+    limits = declared_tolerances(tolerances, names)
     given = given_options(schema, rounding=rounding, nan_is_null=nan_is_null)
     if isinstance(before, Soul):
         _refuse_recorded(given)
@@ -193,7 +219,7 @@ def diff(  # noqa: PLR0913  # the capture options, by keyword
     new = capture_side(after, options, url_env, rows=True)
     now = new.soul
     unfit = {**old.unfit, **new.unfit}
-    _refuse_unusable(options, names, was, now, unfit)
+    _refuse_unusable(options, names, limits, (was, now), unfit)
 
     comparable = [column.name for column in comparable_columns(was, now, unfit)]
     found = TableDiff(
@@ -212,8 +238,8 @@ def diff(  # noqa: PLR0913  # the capture options, by keyword
     )
     if not names:
         return _count_rows(found, old_rows, new_rows, options)
-    old_keys, new_keys = old.values.select(names), new.values.select(names)
-    return _match_rows(found, (old_keys, old_rows), (new_keys, new_rows), options)
+    before_side, after_side = old.values.select(comparable), new.values.select(comparable)
+    return _match_rows(found, (before_side, old_rows), (after_side, new_rows), options, limits)
 
 
 def _match_rows(
@@ -221,24 +247,54 @@ def _match_rows(
     before: tuple[pa.Table, pa.ChunkedArray],
     after: tuple[pa.Table, pa.ChunkedArray],
     options: CaptureOptions,
+    tolerances: Mapping[str, Tolerance],
 ) -> TableDiff:
-    """Add the rows that differ to a diff, given the key columns and the row hashes of each side."""
-    (old_keys, old_rows), (new_keys, new_rows) = before, after
+    """Add the rows and values that differ to a diff.
+
+    Args:
+        found: The diff with its key and without rows.
+        before: The comparable columns of the first table, and the hashes of its rows.
+        after: Those of the second table.
+        options: The options that both were captured with.
+        tolerances: How far the values of a column may move.
+    """
+    (old, old_rows), (new, new_rows) = before, after
+    old_keys, new_keys = old.select(found.key), new.select(found.key)
     old_hashes = _key_hashes(old_keys, "before", options)
     new_hashes = _key_hashes(new_keys, "after", options)
-    # Where the second table has the row of each key of the first one, or null.
-    places = pc.index_in(old_hashes, value_set=new_hashes)
+    # Where the second table has the row of each key of the first one, or null. In one chunk,
+    # because an old pyarrow copies a whole column for each chunk of places that it takes from it.
+    places = pc.index_in(old_hashes, value_set=new_hashes).combine_chunks()
     is_new = pc.is_null(pc.index_in(new_hashes, value_set=old_hashes))
     # Null for a removed row, which a selection leaves out.
     differs = pc.not_equal(old_rows, new_rows.take(places))
+    keys = _select(old_keys, differs)
+    partners = pa.chunked_array([places]).filter(differs).combine_chunks()
+
+    columns = []
+    beyond = pa.chunked_array([pa.array([False] * keys.num_rows, pa.bool_())])
+    # One column at a time, so that the values of only one are held twice.
+    for name in old.column_names:
+        if name not in found.key and keys.num_rows:
+            sides = (
+                _selectable(old.column(name)).filter(differs),
+                _selectable(new.column(name)).take(partners),
+            )
+            change, changed = compare_column(name, keys, sides, options, tolerances.get(name))
+            if change.count:
+                columns.append(change)
+                beyond = pc.or_(beyond, changed)
+
     added = _select(new_keys, is_new)
     removed = _select(old_keys, pc.is_null(places))
-    changed = _select(old_keys, differs)
+    changed = keys.filter(beyond)
     found = replace(
         found,
         rows_added=added.num_rows,
         rows_removed=removed.num_rows,
         rows_changed=changed.num_rows,
+        rows_within_tolerance=keys.num_rows - changed.num_rows,
+        columns=tuple(columns),
         added=added,
         removed=removed,
         changed=changed,
@@ -329,8 +385,12 @@ def _hashes(table: pa.Table, options: CaptureOptions) -> pa.ChunkedArray:
 
 def _select(keys: pa.Table, wanted: pa.ChunkedArray) -> pa.Table:
     """Return the rows of a table where a flag is true, and not false or null."""
-    columns = [one.cast(_SELECTABLE.get(one.type, one.type)).filter(wanted) for one in keys.columns]
+    columns = [_selectable(one).filter(wanted) for one in keys.columns]
     return pa.table(columns, names=keys.column_names)
+
+
+def _selectable(column: pa.ChunkedArray) -> pa.ChunkedArray:
+    return column.cast(_SELECTABLE.get(column.type, column.type))
 
 
 def _is_increasing(places: pa.ChunkedArray) -> bool:
@@ -375,11 +435,23 @@ def _refuse_recorded(given: Iterable[str]) -> None:
 
 
 def _refuse_unusable(
-    options: CaptureOptions, key: Sequence[str], before: Soul, after: Soul, unfit: Collection[str]
+    options: CaptureOptions,
+    key: Sequence[str],
+    tolerances: Mapping[str, Tolerance],
+    sides: tuple[Soul, Soul],
+    unfit: Collection[str],
 ) -> None:
-    """Refuse an option that names a column which neither side has, or rounds one without floats."""
-    was, now = by_name(before), by_name(after)
-    named = {"schema": options.schema or {}, "rounding": options.rounding, "key": key}
+    """Refuse an option that names a column which neither side has, or one that it cannot apply to.
+
+    What does not fit its declared type, or has another type on one side, is a finding instead.
+    """
+    was, now = map(by_name, sides)
+    named = {
+        "schema": options.schema or {},
+        "rounding": options.rounding,
+        "key": key,
+        "tolerances": tolerances,
+    }
     for option, names in named.items():
         for name in names:
             if name not in was and name not in now:
@@ -389,8 +461,11 @@ def _refuse_unusable(
                     "Correct the name, or leave it out."
                 )
                 raise OptionError(msg)
-    for name in options.rounding:
+    for name in [*options.rounding, *tolerances]:
+        if name in unfit:
+            continue
         columns = [side[name] for side in (was, now) if name in side]
-        # What does not fit its declared type, or is a float on one side only, is a finding.
-        if name not in unfit and all(one.type != LogicalType.FLOAT.value for one in columns):
+        if name in options.rounding and all(one.type != LogicalType.FLOAT.value for one in columns):
             raise not_a_float(columns[0])
+        if name in tolerances:
+            require_tolerant(name, tolerances[name], columns)

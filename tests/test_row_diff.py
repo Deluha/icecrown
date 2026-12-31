@@ -88,7 +88,10 @@ def test_the_rows_that_a_key_tells_apart() -> None:
     assert keys(found) == [[{"id": 6}, {"id": 5}], [{"id": 1}], [{"id": 2}, {"id": 4}]]
     assert found.findings == ()
     assert str(found) == (
-        "diff: different. 2 rows added, 1 row removed, 2 rows changed. 4 rows before, 5 rows after."
+        "diff: different. 2 rows added, 1 row removed, 2 rows changed. "
+        "4 rows before, 5 rows after.\n"
+        "  changed amount: 1 row, largest move 0.25\n"
+        "  changed status: 1 row"
     )
 
 
@@ -644,7 +647,8 @@ def test_the_order_agrees_with_that_of_the_shared_keys(
     keyed = [as_table(side, []).select(["region", "id"]) for side in (rows, after)]
     hashes = [_row_diff._hashes(side, options) for side in keyed]
     empty = TableDiff(findings=(), key=("region", "id"), rows_before=0, rows_after=0)
-    found = _row_diff._match_rows(empty, (keyed[0], hashes[0]), (keyed[1], hashes[1]), options)
+    before_side, after_side = zip(keyed, hashes, strict=True)
+    found = _row_diff._match_rows(empty, before_side, after_side, options, {})
     in_order = [row for row in rows if row in after] == after
     assert kinds(found) == ([] if in_order else [(FindingKind.ROWS_REORDERED, BREAKING)])
 
