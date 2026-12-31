@@ -42,6 +42,8 @@ class FindingKind(StrEnum):
         CONVERTED: The column arrived as one logical type, and the declared schema makes it another.
         TIME_ZONE: The column has another time zone.
         SCALE: The column has another decimal scale.
+        STORAGE: The column has the same logical type, and is stored as another Arrow type.
+        NULLS: The column holds nulls on one side only.
     """
 
     CHANGED = "changed"
@@ -55,6 +57,8 @@ class FindingKind(StrEnum):
     CONVERTED = "converted"
     TIME_ZONE = "time_zone"
     SCALE = "scale"
+    STORAGE = "storage"
+    NULLS = "nulls"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -98,6 +102,7 @@ _SENTENCES = {
     FindingKind.CONVERTED: "{0.column} arrived as {0.before}, and the schema makes it {0.after}",
     FindingKind.TIME_ZONE: "{0.column} time zone was {0.before}, now {0.after}",
     FindingKind.SCALE: "{0.column} decimal scale was {0.before}, now {0.after}",
+    FindingKind.STORAGE: "{0.column} storage was {0.before}, now {0.after}",
 }
 
 
@@ -105,6 +110,10 @@ def sentence(finding: Finding) -> str | None:
     """Return what a finding says in words, or None if the line of its kind says it all."""
     if finding.detail is not None:
         return finding.detail
+    if finding.kind is FindingKind.NULLS:
+        gained = finding.before == "none"
+        said = "holds nulls now, and held none" if gained else "held nulls, and holds none now"
+        return f"{finding.column} {said}"
     template = _SENTENCES.get(finding.kind)
     return None if template is None else template.format(finding)
 

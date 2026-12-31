@@ -556,9 +556,9 @@ Decided (delegated, 2026-12-31):
 
   ```text
   schema: breaking. 2 breaking changes, 2 warnings, 1 note.
+    added (warning): channel
     removed: discount
     retyped: amount (was integer, now float)
-    added (warning): channel
     warning: the columns are in another order
     note: id storage was int32, now int64
   ```

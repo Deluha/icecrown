@@ -46,6 +46,8 @@ def test_the_values_of_the_enumerations_are_text() -> None:
         "converted",
         "time_zone",
         "scale",
+        "storage",
+        "nulls",
     ]
 
 
@@ -79,6 +81,18 @@ def test_the_values_of_the_enumerations_are_text() -> None:
             "x time zone was none, now UTC",
         ),
         (make("scale", INFO, column="x", before="2", after="1"), "x decimal scale was 2, now 1"),
+        (
+            make("storage", INFO, column="x", before="int32", after="int64"),
+            "x storage was int32, now int64",
+        ),
+        (
+            make("nulls", INFO, column="x", before="none", after="some"),
+            "x holds nulls now, and held none",
+        ),
+        (
+            make("nulls", INFO, column="x", before="some", after="none"),
+            "x held nulls, and holds none now",
+        ),
     ],
     ids=lambda given: str(given.kind) if isinstance(given, Finding) else "",
 )

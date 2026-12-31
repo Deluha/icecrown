@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -13,7 +12,8 @@ from icecrown._errors import OptionError
 from icecrown._findings import Finding, FindingKind, Severity, render, sentence
 from icecrown._frozen import delete_copy, write_copy
 from icecrown._messages import counted
-from icecrown._soul import CaptureOptions, Column, Soul, capture, require_bool
+from icecrown._schema_diff import by_name, compare_schemas
+from icecrown._soul import CaptureOptions, Soul, capture, require_bool
 from icecrown._sources import Request, read_table
 from icecrown._store import (
     baseline_path,
@@ -30,7 +30,8 @@ if TYPE_CHECKING:
 
     import pandas as pd
 
-_TIMESTAMPS = {LogicalType.TIMESTAMP.value, LogicalType.TIMESTAMP_AWARE.value}
+# What a schema diff reports and no fingerprint covers.
+_UNCOVERED = {FindingKind.STORAGE, FindingKind.NULLS}
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -457,9 +458,15 @@ def _compare(
     # The fingerprints decide, and the findings only explain.
     same_schema = baseline.schema_fingerprint == actual.schema_fingerprint
     same_content = baseline.content_fingerprint == actual.content_fingerprint
-    schema = _schema_findings(baseline, actual, unfit)
-    if not actual.options.column_order:
-        schema = [finding for finding in schema if finding.kind is not FindingKind.REORDERED]
+    silent = _UNCOVERED if actual.options.column_order else {*_UNCOVERED, FindingKind.REORDERED}
+    schema = [
+        # The gate asks for equality, so what a schema diff only warns of is breaking here.
+        replace(finding, severity=Severity.BREAKING)
+        if finding.severity is Severity.WARNING
+        else finding
+        for finding in compare_schemas(baseline, actual, unfit)
+        if finding.kind not in silent
+    ]
     return VerifyResult(
         matches=same_schema and same_content and not unfit,
         baseline=baseline,
@@ -493,7 +500,7 @@ def _converted(actual: Soul, arrived: pa.Schema) -> list[Finding]:
 def _content_findings(baseline: Soul, actual: Soul, unfit: Mapping[str, str]) -> list[Finding]:
     """Return the columns whose values changed, or what else explains another content."""
     breaking = Severity.BREAKING
-    now = _by_name(actual)
+    now = by_name(actual)
     # An unfit or retyped column is reported as that, whatever its values did.
     comparable = [
         column
@@ -523,54 +530,3 @@ def _content_findings(baseline: Soul, actual: Soul, unfit: Mapping[str, str]) ->
         detail = ordered if actual.options.row_order else None
         findings.append(Finding(kind=FindingKind.PAIRED, severity=breaking, detail=detail))
     return findings
-
-
-def _schema_findings(before: Soul, after: Soul, unfit: Mapping[str, str]) -> list[Finding]:
-    """Return how the columns of two souls differ, apart from their values.
-
-    `unfit` says why each column that does not fit its declared type does not, by its name.
-    """
-    breaking = Severity.BREAKING
-    was, now = _by_name(before), _by_name(after)
-    findings = []
-    for name, column in was.items():
-        if name in now:
-            findings += _column_findings(column, now[name], unfit.get(name))
-        else:
-            findings.append(
-                Finding(
-                    kind=FindingKind.REMOVED, severity=breaking, column=name, before=column.type
-                )
-            )
-    findings += [
-        Finding(kind=FindingKind.ADDED, severity=breaking, column=name, after=column.type)
-        for name, column in now.items()
-        if name not in was
-    ]
-    if [name for name in was if name in now] != [name for name in now if name in was]:
-        findings.append(Finding(kind=FindingKind.REORDERED, severity=breaking))
-    return findings
-
-
-def _column_findings(was: Column, now: Column, misfit: str | None) -> list[Finding]:
-    """Return how a column that two souls have differs, apart from its values."""
-    findings = []
-    typed = partial(Finding, column=was.name, before=was.type, after=now.type)
-    noted = partial(Finding, column=was.name, severity=Severity.INFO)
-    if misfit is not None:
-        # Without its last sentence, the advice to whoever declares the type.
-        reason = misfit.rpartition(". ")[0]
-        findings.append(typed(kind=FindingKind.UNFIT, severity=Severity.BREAKING, detail=reason))
-    elif was.type != now.type:
-        findings.append(typed(kind=FindingKind.RETYPED, severity=Severity.BREAKING))
-    if was.time_zone != now.time_zone and {was.type, now.type} <= _TIMESTAMPS:
-        old, new = was.time_zone or "none", now.time_zone or "none"
-        findings.append(noted(kind=FindingKind.TIME_ZONE, before=old, after=new))
-    if was.scale != now.scale and was.type == now.type:
-        old, new = ("none" if scale is None else str(scale) for scale in (was.scale, now.scale))
-        findings.append(noted(kind=FindingKind.SCALE, before=old, after=new))
-    return findings
-
-
-def _by_name(soul: Soul) -> dict[str, Column]:
-    return {column.name: column for column in soul.columns}

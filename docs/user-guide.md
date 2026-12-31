@@ -152,22 +152,69 @@ A `Finding` is one thing that a comparison found. It never holds a value of the 
 | `before`, `after` | What was there and what is there now, or `None` |
 | `detail` | A sentence for what the other fields cannot say, or `None` |
 
-`FindingKind` and `Severity` are string enumerations, so `finding.kind == "added"` works. `verify` asks for
-equality, so each difference that counts is breaking and none is a warning:
+`FindingKind` and `Severity` are string enumerations, so `finding.kind == "added"` works. The severity
+depends on the question. `verify` asks for equality, so each difference that counts is breaking and none is
+a warning. A [schema diff](#compare-two-schemas) asks whether the second table can stand in for the first.
+A dash means that the comparison never reports the kind:
 
-| Kind | Severity in `verify` | Says | `before`, `after` |
-|---|---|---|---|
-| `changed` | `breaking` | The values of the column changed | |
-| `added` | `breaking` | Only this table has the column | `after`: its logical type |
-| `removed` | `breaking` | Only the baseline has the column | `before`: its logical type |
-| `retyped` | `breaking` | The column has another logical type | The two types |
-| `unfit` | `breaking` | The column does not fit its declared type; `detail` says why | The recorded type, and the one it arrived as |
-| `reordered` | `breaking` | The columns that both have are in another order; only when `column_order` is on | |
-| `paired` | `breaking` | The same values, paired differently across rows; with `row_order`, `detail` says that the rows may be in another order instead | |
-| `unattributed` | `breaking` | The content differs, and the baseline has no column fingerprints to say where | |
-| `converted` | `info` | The declared schema makes the column another logical type | The type it arrived as, and the declared one |
-| `time_zone` | `info` | The column has another time zone | The two zones, `none` for none |
-| `scale` | `info` | The column has another decimal scale | The two scales, `none` for none |
+| Kind | In `verify` | In a schema diff | Says | `before`, `after` |
+|---|---|---|---|---|
+| `changed` | `breaking` | – | The values of the column changed | |
+| `added` | `breaking` | `warning` | Only the second table has the column | `after`: its logical type |
+| `removed` | `breaking` | `breaking` | Only the baseline, or the first table, has the column | `before`: its logical type |
+| `retyped` | `breaking` | `breaking` | The column has another logical type | The two types |
+| `unfit` | `breaking` | `breaking` | The column does not fit its declared type; `detail` says why | The type on each side: the recorded one, and the one it arrived as |
+| `reordered` | `breaking` | `warning` | The columns that both have are in another order; in `verify` only when `column_order` is on | |
+| `paired` | `breaking` | – | The same values, paired differently across rows; with `row_order`, `detail` says that the rows may be in another order instead | |
+| `unattributed` | `breaking` | – | The content differs, and the baseline has no column fingerprints to say where | |
+| `converted` | `info` | – | The declared schema makes the column another logical type | The type it arrived as, and the declared one |
+| `time_zone` | `info` | `info` | The column has another time zone | The two zones, `none` for none |
+| `scale` | `info` | `info` | The column has another decimal scale | The two scales, `none` for none |
+| `storage` | – | `info` | The column is stored as another Arrow type; not said of a retyped or unfit column | The two Arrow types, such as `int32` and `int64` |
+| `nulls` | – | `info` | The column holds nulls on one side only | `none` and `some`, or the reverse |
+
+### Compare two schemas
+
+`diff_schema` compares the columns of two tables and ignores their values. It needs no baseline and writes
+nothing:
+
+```python
+diff = icecrown.diff_schema("exports/main.parquet", "exports/branch.parquet")
+print(diff)
+```
+
+```text
+schema: breaking. 2 breaking changes, 2 warnings, 1 note.
+  added (warning): channel
+  removed: discount
+  retyped: amount (was integer, now float)
+  warning: the columns are in another order
+  note: id storage was int32, now int64
+```
+
+The first line gives the outcome and counts the [findings](#findings) of each severity:
+
+| Severity | Findings | Outcome |
+|---|---|---|
+| `breaking` | A removed, retyped or unfit column | `breaking` |
+| `warning` | An added column, or another order of the columns that both have | `compatible` |
+| `info` | Another storage type, time zone or decimal scale, or nulls on one side only | `compatible` |
+
+Without any finding the outcome is `equal`. A `SchemaDiff` is true when nothing breaks, and its `findings`
+hold each difference. A renamed column reads as one removed and one added column.
+
+Each side is a table, a [reference](#references), or a `Soul`, which `freeze` returns and a `VerifyResult`
+has as `baseline` and `actual`:
+
+- **A table beside a soul** is captured with the options of that soul, so that both have the same declared
+  types. A column that cannot be converted to its declared type is `unfit`.
+- **Two tables** are captured with the default options, so no type is declared. The columns of a
+  [CSV file](#csv-files) are then all strings, and only their names and order can differ.
+- **Two souls** are compared as they are.
+
+`index` says whether the [index of a DataFrame](#dataframes) is data. When it is left out, the soul on the
+other side decides. `url_env` names the variable with the URL of a [database](#databases), and is refused
+when neither side is a reference.
 
 ### Refused columns
 
@@ -363,6 +410,8 @@ is, such as `snapshots.ledger.rounding.balance`. The baselines are in `.icecrown
 | `icecrown freeze NAME` | Records the baseline of a snapshot that has none |
 | `icecrown verify NAME` | Compares the data with the baseline |
 | `icecrown accept NAME` | Replaces the baseline with one of the current data, and with the options that the file declares now |
+| `icecrown diff --schema NAME` | [Compares the schema](#compare-two-schemas) of the baseline with that of the source |
+| `icecrown diff --schema BEFORE AFTER` | Compares the schemas of two [references](#references) |
 | `icecrown status` | Lists the declared snapshots and whether each has a baseline, without reading any data |
 | `icecrown --version` | Prints the version |
 
@@ -380,10 +429,21 @@ orders: accepted. 1200 rows, 3 columns.
   baseline: .icecrown/snapshots/orders.json
 ```
 
-The first four take two flags, after the name of the command:
+`diff` needs the flag `--schema`. With two references it does not read `icecrown.toml`, which need not
+exist: relative paths start at the working directory, and a database takes its URL from `ICECROWN_DB_URL`.
+
+```console
+$ icecrown diff --schema exports/main.parquet exports/wider.parquet
+schema: compatible. 1 warning.
+  added (warning): channel
+```
+
+All of them but `--version` take these flags, after the name of the command:
 
 - `--config PATH` names the configuration file. The default is `icecrown.toml` in the working directory.
+  `diff` refuses it with two references.
 - `--quiet`, or `-q`, writes nothing but errors, so drift shows in the exit code alone.
+- `--strict`, of `diff` only, makes a warning exit with 1 too.
 
 There is no flag for a URL or a query, because both would end up in the history of the shell and in CI logs.
 An error of the command shows `(a URL, not shown)` in place of anything that looks like a URL, also when it
@@ -396,7 +456,7 @@ one line, unless `NO_COLOR` is set. `python -m icecrown` is the same command.
 | Code | Meaning |
 |---|---|
 | 0 | The data matches, or the command did what it was asked to |
-| 1 | Drift |
+| 1 | Drift; in `diff`, a breaking change, or with `--strict` also a warning |
 | 2 | A mistake in the arguments, in `icecrown.toml` or in an option, an environment variable that is not set, a missing extra or database driver, a baseline that cannot be used, or a file that the system refuses to read or write, such as one in the store folder |
 | 3 | The snapshot has no baseline |
 | 4 | The source cannot be read, or holds data that cannot be fingerprinted |

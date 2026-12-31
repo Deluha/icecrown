@@ -98,11 +98,7 @@ def read_table(table: object, *, index: bool | None, request: Request) -> pa.Tab
         adapter, target = parse_reference(table, Path())
         return import_module(adapter.module).read(target, request)
     if request.url_env is not None:
-        msg = (
-            "The option url_env is given with a table, which is not read from a database. Leave "
-            "the option out, or give a reference in place of the table."
-        )
-        raise OptionError(msg)
+        raise url_env_without_reference()
     if isinstance(table, pa.Table):
         return table
     # Whoever holds a DataFrame has imported pandas, so there is no need to import it to find out.
@@ -192,6 +188,14 @@ def missing_file(target: Path) -> SourceError:
     """Return the error of an adapter whose file does not exist."""
     return SourceError(
         f"There is no file {target}, so the source cannot be read. Correct the path."
+    )
+
+
+def url_env_without_reference() -> OptionError:
+    """Return the error of a call that gives `url_env` and no reference."""
+    return OptionError(
+        "The option url_env is given with a table, which is not read from a database. Leave "
+        "the option out, or give a reference in place of the table."
     )
 
 
