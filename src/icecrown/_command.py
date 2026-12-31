@@ -111,7 +111,7 @@ def explain(err: Exception) -> tuple[ExitCode, str]:
         return code, without_urls(str(err))
     if isinstance(err, OSError):
         # Every adapter wraps its own, so this comes from the store or from the output.
-        place = "" if err.filename is None else f"{err.filename}: "
+        place = "" if err.filename is None else f"{without_urls(str(err.filename))}: "
         return code, (
             f"{place}The system refused to read or write a file "
             f"({err.strerror or type(err).__name__}). The usual cause is a missing permission in "

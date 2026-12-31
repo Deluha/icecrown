@@ -347,6 +347,8 @@ def test_an_error_of_the_system_without_a_path_or_a_text() -> None:
     code, message = _command.explain(OSError("only a text"))
     assert code == 2
     assert message.startswith("The system refused to read or write a file (OSError).")
+    _, message = _command.explain(OSError(13, "why", "postgresql:/u:secret@h/.icecrown"))
+    assert "secret" not in message
 
 
 def test_an_unexpected_error_shows_its_class_alone(

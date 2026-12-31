@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import io
+import itertools
 import re
 import subprocess
 import sys
@@ -301,11 +302,12 @@ def test_a_row_up_to_the_limit_is_read_wherever_it_starts(
     size = 16
     monkeypatch.setattr(_csv, "_BLOCK", size)
     monkeypatch.setattr(_csv, "_LONGEST_ROW", size)
-    for short in range(size + 1):
+    # A header of each length, so that the long row starts at even and at odd places.
+    for name, short in itertools.product(("x", "xy"), range(size + 1)):
         for length in range(1, size):  # with its line break, up to the limit
             rows = ["1"] * short + ["a" * length, "2"]
-            text = "x\n" + "".join(f"{row}\n" for row in rows)
-            assert read(path, text).column("x").to_pylist() == rows
+            text = f"{name}\n" + "".join(f"{row}\n" for row in rows)
+            assert read(path, text).column(name).to_pylist() == rows
 
 
 def test_a_ragged_row_that_is_not_utf_8_prints_nothing(

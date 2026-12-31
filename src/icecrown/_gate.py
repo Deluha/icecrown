@@ -285,8 +285,9 @@ def _record(  # noqa: PLR0913  # what `freeze` and `accept` share, by keyword
                 "without that column, or declare the column as a float in the schema."
             )
             raise OptionError(msg)
-    # Without an earlier baseline, nothing needs a copy that was left. It goes first, so that a
-    # `freeze` that cannot delete it writes nothing and can be run again.
+    # Without an earlier baseline, a copy that was left goes first, so that a `freeze` that cannot
+    # delete it writes no baseline and can be run again. The price is that the copy is gone when the
+    # baseline then cannot be written.
     replaces = baseline_path(folder, name).exists()
     if not frozen_copy and not replaces:
         delete_copy(folder, name)
