@@ -123,7 +123,7 @@ Accepted as proposed (owner, 2026-11-25):
 |---|---|---|
 | 0 — Light's Hammer: foundation and guidance | Merged | [#2](https://github.com/Deluha/icecrown/pull/2) |
 | 1 — Frostmourne: soul capture and the Frozen Throne | Merged | [#10](https://github.com/Deluha/icecrown/pull/10) |
-| 2 — Gunship Battle: sources, the command and the basic gate | In progress | |
+| 2 — Gunship Battle: sources, the command and the basic gate | In review | [#14](https://github.com/Deluha/icecrown/pull/14) |
 | 3 — Lord Marrowgar: findings and schema diff | Not started | |
 | 4 — Blood Prince Council: row and value diff | Not started | |
 | 5 — Deathbringer Saurfang: the full gate | Not started | |
