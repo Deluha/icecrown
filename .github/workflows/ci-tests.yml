@@ -67,14 +67,23 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
           python-version: "3.11"
+      # Without --frozen, every later command would resolve again, to the latest releases.
       - name: Resolve every direct dependency at its lower bound
         run: uv lock --resolution lowest-direct
       - name: Install, with every optional extra
-        run: uv sync --group test --all-extras
+        run: uv sync --frozen --group test --all-extras
       - name: Show the resolved runtime versions
         run: uv pip list | grep -i -E '^(pyarrow|pandas|sqlalchemy|numpy) '
+      - name: Check that the runtime dependencies are at their lower bounds
+        run: |
+          uv run --frozen --no-sync python -c '
+          from importlib.metadata import requires, version
+          from packaging.requirements import Requirement
+          bounds = [Requirement(line.replace(">=", "==")) for line in requires("icecrown")]
+          wrong = [one.name for one in bounds if version(one.name) not in one.specifier]
+          raise SystemExit(f"Not at the lower bound: {wrong}" if wrong else 0)'
       - name: Run the tests
-        run: uv run pytest
+        run: uv run --frozen --no-sync pytest
 
   pre-release:
     name: pre-release dependencies (3.15, non-blocking)
@@ -88,12 +97,13 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
           python-version: "3.15"
+      # Without --frozen, every later command would resolve again, without the pre-releases.
       - name: Resolve the newest releases, pre-releases included
         run: uv lock --upgrade --prerelease allow
       - name: Install, with every optional extra
-        run: uv sync --group test --all-extras
+        run: uv sync --frozen --group test --all-extras
       - name: Run the tests
-        run: uv run pytest
+        run: uv run --frozen --no-sync pytest
 
   next-python:
     name: next Python (3.16-dev, non-blocking)

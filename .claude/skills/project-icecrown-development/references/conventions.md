@@ -29,7 +29,9 @@ summaries or example files. Scribe notes stay outside the repository tree. *Chec
 
 **R5 — The core is offline, and so are the tests.** No network call anywhere in `src/`. A database is
 reached only through a connection the user supplies. Tests run with sockets disabled
-(`pytest-socket`); none touches a live database. *Checked:* C3, and `--disable-socket` in the pytest
+(`pytest-socket`); none touches a live database. One exception (owner, 2026-12-23): the opt-in PostgreSQL
+job, [`ci-postgres.yml`](qa-and-ci.md#ci-workflows), runs `tests/postgres/` against a database in its own
+container, and is never part of the `CI gate`. *Checked:* C3, and `--disable-socket` in the pytest
 configuration.
 
 **R6 — Format changes are versioned.** The store-format version (file layout) and the
@@ -82,7 +84,10 @@ no prompt appears.
   hierarchy is part of the compatibility promise.
 - A message has the shape in [style.md](style.md#console-messages).
 - A message never holds a secret (a connection URL, a token) and, by default, no cell value.
-- Third-party exceptions are wrapped at the boundary: `raise SourceReadError(...) from err`.
+- Third-party exceptions are wrapped at the boundary: `raise SourceError(...) from err`,
+  unless the original text can hold a secret or a cell value. Then drop it. For a cell value, `from None`
+  keeps it out of the traceback; for a secret, raise outside the `except` block, as `_sources/_sql.py`
+  does, because `from None` leaves the original in `__context__`.
 - No bare `except`, no `except Exception: pass`. Catch the narrowest type.
 - Validate input at the public boundary; private code may assume valid input.
 

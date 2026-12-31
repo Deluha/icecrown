@@ -3,29 +3,27 @@
 **Snapshot testing for tabular data.** Freeze the output of a data pipeline, verify it on every run
 or pull request, and see which columns changed. Naming the rows and values that moved is planned.
 
-> **Status: in development.** Nothing is released yet. `freeze` and `verify` are usable from Python. The
-> scope, the build order and each phase's status are in
+> **Status: in development.** Nothing is released yet. `freeze`, `verify` and `accept` are usable
+> from Python and as the `icecrown` command. The scope, the build order and each phase's status are in
 > [`ROADMAP.md`](https://github.com/Deluha/icecrown/blob/main/ROADMAP.md).
 
 ## What it does
 
 Unit tests cover code, not data. A refactor that "changes nothing" can still shift a rating, drop forty
 rows or turn a column from integer to float. Icecrown gives a pipeline the safety net a UI gets from
-snapshot tests. The first two steps exist today, from Python; the other two are planned:
+snapshot tests. All but the third step exist today:
 
 1. **Freeze** a dataset: capture a deterministic fingerprint (and optionally a frozen copy) as the
    baseline.
 2. **Verify** on every run or pull request: recompute the fingerprint and compare.
 3. **Explain** a mismatch (planned): schema diff, keyed row diff, value diff within declared tolerances.
    Today, `verify` names the columns that changed.
-4. **Accept** an intended change explicitly (planned); the commit that changes the baseline file is the
-   record.
+4. **Accept** an intended change explicitly; the commit that changes the baseline file is the record.
 
 The baseline is a small, hash-only text file committed next to the code — no cell values — and the same
 logical data, with the same column names and logical types, gives the same fingerprint whether it arrives
-as an Arrow table or a pandas DataFrame; CSV, Parquet and SQL sources are planned. The fingerprint is a
-published specification with test vectors. A Python library, with an `icecrown` command and a pytest plugin
-planned; no server, no account, no network access.
+as an Arrow table, a pandas DataFrame, a Parquet file, a CSV file with declared types or a database. The fingerprint is a published specification with test vectors. A Python library and an
+`icecrown` command, with a pytest plugin planned; no server, no account, and no network access but to a database that you name.
 
 ## Quick start
 
@@ -47,7 +45,20 @@ orders: drift. 3 rows, as in the baseline.
   changed: amount
 ```
 
-The options, the parts of the result and the use of DataFrames are in the
+Or from a shell or a CI job, with the snapshot declared in `icecrown.toml`:
+
+```toml
+[snapshots.orders]
+source = "exports/orders.parquet"
+```
+
+```bash
+icecrown freeze orders    # once; commit the baseline
+icecrown verify orders    # exits with 1 on drift
+icecrown accept orders    # when the change is intended
+```
+
+The options, the parts of the result, the exit codes and the use of DataFrames are in the
 [user guide](https://github.com/Deluha/icecrown/blob/main/docs/user-guide.md).
 
 Installation from PyPI comes with the first release:

@@ -10,14 +10,16 @@ from icecrown._errors import (
     BaselineExistsError,
     BaselineFormatError,
     BaselineNotFoundError,
+    ConfigError,
     DeclaredSchemaError,
     FrozenCopyError,
     IcecrownError,
     OptionError,
     SnapshotNameError,
+    SourceError,
     UnsupportedDataError,
 )
-from icecrown._gate import VerifyResult, freeze, verify
+from icecrown._gate import VerifyResult, accept, freeze, verify
 from icecrown._soul import CaptureOptions, Column, Soul
 
 __version__: str = _version("icecrown")
@@ -29,15 +31,18 @@ __all__ = [
     "BaselineNotFoundError",
     "CaptureOptions",
     "Column",
+    "ConfigError",
     "DeclaredSchemaError",
     "FrozenCopyError",
     "IcecrownError",
     "OptionError",
     "SnapshotNameError",
     "Soul",
+    "SourceError",
     "UnsupportedDataError",
     "VerifyResult",
     "__version__",
+    "accept",
     "freeze",
     "verify",
 ]

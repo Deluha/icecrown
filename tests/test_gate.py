@@ -1,4 +1,4 @@
-"""Freezing a baseline and verifying a table against it."""
+"""Freezing a baseline, accepting another, and verifying a table against it."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import pytest
 
 from icecrown import (
     BaselineExistsError,
+    BaselineFormatError,
     BaselineNotFoundError,
     DeclaredSchemaError,
     FrozenCopyError,
@@ -23,6 +24,7 @@ from icecrown import (
     Soul,
     UnsupportedDataError,
     VerifyResult,
+    accept,
     freeze,
     verify,
 )
@@ -121,22 +123,31 @@ def test_freezing_without_a_copy_deletes_one_that_was_left(store: Path) -> None:
     assert not (store / "frozen" / "orders.parquet").exists()
 
 
-@pytest.mark.parametrize("frozen_copy", [False, True])
-def test_the_baseline_is_written_last(
-    store: Path, monkeypatch: pytest.MonkeyPatch, frozen_copy: bool
+def test_a_freeze_that_cannot_delete_a_copy_writes_nothing(
+    store: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     freeze(ORDERS, "orders", frozen_copy=True, directory=store)
     (store / "snapshots" / "orders.json").unlink()
-
-    def fail(*_: object) -> NoReturn:
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr("icecrown._gate.write_baseline", fail)
-    with pytest.raises(KeyboardInterrupt):
-        freeze(ORDERS.slice(1), "orders", frozen_copy=frozen_copy, directory=store)
+    with monkeypatch.context() as patch:
+        patch.setattr("icecrown._gate.delete_copy", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            freeze(ORDERS, "orders", directory=store)
     assert not (store / "snapshots" / "orders.json").exists()
-    copy = store / "frozen" / "orders.parquet"
-    assert copy.exists() == frozen_copy
+    freeze(ORDERS, "orders", directory=store)
+
+
+def interrupt(*_: object) -> NoReturn:
+    raise KeyboardInterrupt
+
+
+def test_a_copy_is_written_before_its_baseline(
+    store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("icecrown._gate.write_baseline", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        freeze(ORDERS, "orders", frozen_copy=True, directory=store)
+    assert not (store / "snapshots" / "orders.json").exists()
+    assert (store / "frozen" / "orders.parquet").exists()
 
 
 def test_an_existing_baseline_is_refused_before_the_table_is_read(store: Path) -> None:
@@ -292,6 +303,7 @@ MAIL = pd.DataFrame({"mail": ["ann@example.org"]})
         ({"index": MAIL}, OptionError),
         ({"column_fingerprints": MAIL}, OptionError),
         ({"frozen_copy": MAIL}, OptionError),
+        ({"url_env": MAIL}, OptionError),
     ],
     ids=lambda given: "-".join(given) if isinstance(given, dict) else "",
 )
@@ -303,6 +315,228 @@ def test_a_table_given_as_another_argument_is_not_shown(
         freeze(**call)
     assert "ann@example.org" not in str(caught.value)
     assert not store.exists()
+
+
+# --- Accepting ----------------------------------------------------------------------------------
+
+CHANGED = with_column(ORDERS, "amount", pa.array([1.5, 2.25, 9.0]))
+EVERY_OPTION: dict[str, Any] = {
+    "schema": pa.schema({"id": pa.int32()}),
+    "rounding": {"amount": 1},
+    "row_order": True,
+    "column_order": True,
+    "nan_is_null": False,
+    "index": False,
+}
+
+
+def contents(store: Path) -> dict[str, bytes]:
+    return {name: (store / name).read_bytes() for name in tree(store) if (store / name).is_file()}
+
+
+def test_accept_replaces_the_baseline_and_returns_it(store: Path) -> None:
+    freeze(ORDERS, "orders", directory=store)
+    soul = accept(CHANGED, "orders", directory=store)
+    assert read_baseline(store, "orders") == soul
+    assert verify(CHANGED, "orders", directory=store)
+    assert not verify(ORDERS, "orders", directory=store)
+    assert tree(store) == [".gitignore", "snapshots", "snapshots/orders.json"]
+
+
+def test_accept_takes_a_reference(store: Path, tmp_path: Path) -> None:
+    path = tmp_path / "orders.csv"
+    path.write_text("id\n1\n", encoding="utf-8")
+    freeze(path, "orders", schema=pa.schema({"id": pa.int64()}), directory=store)
+    path.write_text("id\n2\n", encoding="utf-8")
+    assert accept(path, "orders", directory=store).columns[0].type == "integer"
+    assert verify(pa.table({"id": [2]}), "orders", directory=store)
+
+
+def test_accept_keeps_every_option_that_is_not_given(store: Path) -> None:
+    before = freeze(ORDERS, "orders", column_fingerprints=False, directory=store, **EVERY_OPTION)
+    after = accept(CHANGED, "orders", directory=store)
+    assert after.options == before.options
+    assert not any(column.fingerprint for column in after.columns)
+
+
+@pytest.mark.parametrize("option", EVERY_OPTION)
+def test_a_given_option_replaces_only_the_recorded_one(store: Path, option: str) -> None:
+    before = freeze(ORDERS, "orders", directory=store)
+    after = accept(ORDERS, "orders", directory=store, **{option: EVERY_OPTION[option]})
+    changed = [
+        name
+        for name in EVERY_OPTION
+        if getattr(after.options, name) != getattr(before.options, name)
+    ]
+    assert changed == [option]
+    assert after == freeze(
+        ORDERS, "orders", directory=store / "new", **{option: EVERY_OPTION[option]}
+    )
+
+
+def test_a_given_false_replaces_a_recorded_true(store: Path) -> None:
+    freeze(ORDERS, "orders", row_order=True, frozen_copy=True, directory=store)
+    soul = accept(
+        ORDERS,
+        "orders",
+        row_order=False,
+        column_fingerprints=False,
+        frozen_copy=False,
+        directory=store,
+    )
+    assert not soul.options.row_order
+    assert not any(column.fingerprint for column in soul.columns)
+    assert not (store / "frozen" / "orders.parquet").exists()
+    again = accept(ORDERS, "orders", column_fingerprints=True, directory=store)
+    assert all(column.fingerprint for column in again.columns)
+
+
+def test_an_empty_schema_or_rounding_clears_the_recorded_one(store: Path) -> None:
+    freeze(ORDERS, "orders", directory=store, **EVERY_OPTION)
+    soul = accept(ORDERS, "orders", schema=pa.schema([]), directory=store)
+    assert soul.options.schema is None
+    assert soul.options.rounding == {"amount": 1}
+    assert accept(ORDERS, "orders", rounding={}, directory=store).options.rounding == {}
+
+
+def test_a_baseline_without_columns_gives_way_to_one_with_column_fingerprints(store: Path) -> None:
+    freeze(pa.table({}), "orders", directory=store)
+    assert all(column.fingerprint for column in accept(ORDERS, "orders", directory=store).columns)
+
+
+def test_accept_replaces_the_copy_that_the_store_holds(store: Path) -> None:
+    freeze(ORDERS, "orders", frozen_copy=True, directory=store)
+    soul = accept(CHANGED, "orders", directory=store)
+    assert read_copy(store, soul).equals(CHANGED)
+
+
+def test_accept_writes_a_copy_when_asked(store: Path) -> None:
+    freeze(ORDERS, "orders", directory=store)
+    soul = accept(CHANGED, "orders", frozen_copy=True, directory=store)
+    assert read_copy(store, soul).equals(CHANGED)
+
+
+def test_an_interrupted_accept_pairs_no_baseline_with_another_copy(
+    store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = freeze(ORDERS, "orders", frozen_copy=True, directory=store)
+    with monkeypatch.context() as patch:
+        patch.setattr("icecrown._gate.write_baseline", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            accept(CHANGED, "orders", directory=store)
+    assert read_baseline(store, "orders") == before
+    with pytest.raises(FrozenCopyError, match="does not belong to the baseline"):
+        read_copy(store, before)
+    # The same call again completes what was interrupted.
+    soul = accept(CHANGED, "orders", directory=store)
+    assert read_copy(store, soul).equals(CHANGED)
+
+
+def test_an_accept_without_a_copy_keeps_the_old_one_until_the_baseline_is_written(
+    store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = freeze(ORDERS, "orders", frozen_copy=True, directory=store)
+    with monkeypatch.context() as patch:
+        patch.setattr("icecrown._gate.write_baseline", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            accept(CHANGED, "orders", frozen_copy=False, directory=store)
+    assert read_baseline(store, "orders") == before
+    assert read_copy(store, before).equals(ORDERS)
+
+
+def test_an_accept_interrupted_before_it_deletes_the_copy(
+    store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    freeze(ORDERS, "orders", frozen_copy=True, directory=store)
+    with monkeypatch.context() as patch:
+        patch.setattr("icecrown._gate.delete_copy", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            accept(CHANGED, "orders", frozen_copy=False, directory=store)
+    soul = read_baseline(store, "orders")
+    assert verify(CHANGED, "orders", directory=store)
+    with pytest.raises(FrozenCopyError, match="does not belong to the baseline"):
+        read_copy(store, soul)
+    # Without the argument, the copy left behind counts as one to keep, and is made to fit.
+    assert read_copy(store, accept(CHANGED, "orders", directory=store)).equals(CHANGED)
+    # The same call again completes what was interrupted.
+    accept(CHANGED, "orders", frozen_copy=False, directory=store)
+    assert not (store / "frozen" / "orders.parquet").exists()
+
+
+def test_accept_without_a_baseline_is_refused(store: Path) -> None:
+    unreadable: Any = object()
+    with pytest.raises(BaselineNotFoundError):
+        accept(unreadable, "orders", directory=store)
+    assert not store.exists()
+
+
+@pytest.mark.parametrize(
+    ("old", "new"), [("{", "<<<<<<<"), ('"store_format": 1', '"store_format": 99')]
+)
+def test_accept_refuses_an_unreadable_baseline_as_verify_does(
+    store: Path, old: str, new: str
+) -> None:
+    freeze(ORDERS, "orders", directory=store)
+    path = store / "snapshots" / "orders.json"
+    path.write_text(path.read_text(encoding="utf-8").replace(old, new, 1), encoding="utf-8")
+    before = contents(store)
+    with pytest.raises(BaselineFormatError) as verified:
+        verify(ORDERS, "orders", directory=store)
+    with pytest.raises(BaselineFormatError) as accepted:
+        accept(ORDERS, "orders", directory=store)
+    assert str(accepted.value) == str(verified.value)
+    assert "elete" in str(accepted.value)
+    assert contents(store) == before
+
+
+@pytest.mark.parametrize(
+    ("table", "options", "error"),
+    [
+        ([1, 2], {}, UnsupportedDataError),
+        (ORDERS, {"rounding": {"id": 2}}, OptionError),
+        (ORDERS, {"rounding": {"nope": 2}}, OptionError),
+        (ORDERS, {"row_order": "yes"}, OptionError),
+        (ORDERS, {"column_fingerprints": 1}, OptionError),
+        (ORDERS, {"frozen_copy": 1}, OptionError),
+        (ORDERS, {"url_env": "WAREHOUSE_URL"}, OptionError),
+        (ORDERS, {"schema": pa.schema({"city": pa.int64()})}, DeclaredSchemaError),
+        (one([b""], pa.binary(0)), {}, FrozenCopyError),
+    ],
+)
+def test_a_refused_accept_writes_nothing(
+    store: Path, table: Any, options: dict[str, Any], error: type[IcecrownError]
+) -> None:
+    freeze(ORDERS, "orders", frozen_copy=True, directory=store)
+    before = contents(store)
+    with pytest.raises(error):
+        accept(table, "orders", directory=store, **options)
+    assert contents(store) == before
+
+
+@pytest.mark.parametrize(
+    ("option", "recorded", "kept"),
+    [
+        ("schema", pa.schema({"id": pa.int32(), "amount": pa.float32()}), pa.schema([])),
+        ("rounding", {"amount": 1}, {}),
+    ],
+)
+def test_a_recorded_option_for_an_absent_column_says_what_to_give(
+    store: Path, option: str, recorded: Any, kept: Any
+) -> None:
+    freeze(ORDERS, "orders", directory=store, **{option: recorded})
+    before = contents(store)
+    fewer = ORDERS.select(["id", "city"])
+    with pytest.raises(OptionError) as caught:
+        accept(fewer, "orders", directory=store)
+    assert str(caught.value) == (
+        f"The option {option} that the baseline recorded names the column 'amount', which the "
+        f"table does not have. Give the option {option} without that column."
+    )
+    assert contents(store) == before
+    with pytest.raises(OptionError, match="Correct the name"):
+        accept(fewer, "orders", directory=store, **{option: recorded})
+    accept(fewer, "orders", directory=store, **{option: kept})
+    assert verify(fewer, "orders", directory=store)
 
 
 # --- Verifying: the options ---------------------------------------------------------------------
@@ -375,7 +609,7 @@ def test_an_option_that_differs_is_refused(
     assert f"The option {option} is " in message
     assert all(word in message for word in words)
     assert "Leave the argument out" in message
-    assert "freeze the snapshot again" in message
+    assert "replace the baseline with accept" in message
 
 
 @pytest.mark.parametrize(
@@ -531,7 +765,8 @@ def test_every_line_of_the_report(store: Path) -> None:
         "  unfit: d\n"
         "  note: paid_at time zone was Europe/Paris, now UTC\n"
         '  note: Column "d" has the type string and is declared as int64: there is no conversion '
-        "from string to integer"
+        "from string to integer, and a CSV column stays text when a value in it does not parse as "
+        "its type"
     )
 
 
@@ -555,6 +790,19 @@ def test_a_printable_name_is_reported_as_it_is(store: Path) -> None:
     name = "größe der Ware, 数量 \\n"
     result = compare(store, pa.table({name: [1]}), pa.table({name: [2]}))
     assert str(result).endswith(f"\n  changed: {name}")
+
+
+def test_a_long_name_is_shortened_in_the_report_alone(store: Path) -> None:
+    longest, name = "n" * 300, "a" * 200_000 + "z"
+    before = pa.table({longest: [1], name: [1]})
+    after = pa.table({longest: [2], name: pa.array([2], pa.int32())})
+    result = compare(store, before, after, schema=pa.schema({name: pa.float64()}))
+    assert result.changed_columns == (longest, name)
+    _, changed, note = str(result).splitlines()
+    assert changed == f"  changed: {longest}, {'a' * 147}[...]{'a' * 146}z"
+    # What a note says of the column stays.
+    assert len(note) < 320
+    assert note.endswith("z arrived as integer, and the schema makes it float")
 
 
 # --- Verifying: the notes -----------------------------------------------------------------------

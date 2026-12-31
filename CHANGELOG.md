@@ -20,5 +20,19 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   Python API: `freeze`, `verify` and its `VerifyResult`, `Soul` with its `Column` and `CaptureOptions`,
   and the exceptions under `IcecrownError`; the pandas adapter, behind the `pandas` extra; and the
   optional frozen copy of the values. The [user guide](docs/user-guide.md) covers them.
+- Phase 2, Gunship Battle: `accept`, which replaces a baseline and keeps each recorded option that
+  is not given; `freeze` and `verify` take a reference to a Parquet or CSV file, such
+  as `"exports/orders.parquet"`, where they take a table, parse the columns of a CSV file only to the
+  types that `schema` declares, and refuse a file whose values cannot be read exactly, such as a CSV file
+  that ends inside a quoted value or a Parquet file with an INT96 timestamp beyond the range of
+  nanoseconds; the SQL source, behind
+  the `sql` extra, which reads a table (`"sql:sales.orders"`) or the result of a query file
+  (`"queries/monthly.sql"`) in a transaction that is rolled back, with the URL of the database only in an
+  environment variable, `ICECROWN_DB_URL` or the one that the argument `url_env` names; the format of
+  [`icecrown.toml`](docs/user-guide.md#the-configuration-file), which declares the snapshots for the
+  command; the [`icecrown` command](docs/user-guide.md#the-command), with `freeze`, `verify`, `accept` and
+  `status`, and an [exit code](docs/user-guide.md#exit-codes) for each kind of outcome; and the exceptions
+  `ConfigError` and `SourceError`. The text of a `VerifyResult` names at most ten columns of each kind,
+  gives at most ten notes, and shortens a name or a note of more than 300 characters.
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main

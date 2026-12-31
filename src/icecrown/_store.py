@@ -40,7 +40,7 @@ def baseline_path(directory: Path, name: str) -> Path:
     Raises:
         SnapshotNameError: If the name is not one that the store format allows.
     """
-    _check_name(name)
+    check_name(name)
     # Not an f-string, which writes a member of a string enumeration as something else.
     return directory / "snapshots" / (name + ".json")
 
@@ -55,7 +55,7 @@ def frozen_path(directory: Path, name: str) -> Path:
     Raises:
         SnapshotNameError: If the name is not one that the store format allows.
     """
-    _check_name(name)
+    check_name(name)
     # As in `baseline_path`, not an f-string.
     return directory / "frozen" / (name + ".parquet")
 
@@ -74,8 +74,8 @@ def refuse_existing(directory: Path, name: str) -> None:
     path = baseline_path(directory, name)
     if path.exists():
         msg = (
-            f'Snapshot "{name}" already has a baseline: {path}. Delete the file to freeze the '
-            "snapshot again, or choose another name."
+            f'Snapshot "{name}" already has a baseline: {path}. Replace it with accept, or '
+            "choose another name."
         )
         raise BaselineExistsError(msg)
 
@@ -102,8 +102,8 @@ def read_baseline(directory: Path, name: str) -> Soul:
     except UnicodeDecodeError as err:
         msg = (
             f"{path}: The baseline file is not UTF-8 text: {err}. The usual cause is a program "
-            "that saved it in another encoding. Restore the file from version control, or freeze "
-            "the snapshot again."
+            "that saved it in another encoding. Restore the file from version control, or delete "
+            "it and freeze the snapshot again."
         )
         raise BaselineFormatError(msg) from err
     except BaselineFormatError as err:
@@ -162,7 +162,12 @@ def atomic_write(path: Path) -> Iterator[BinaryIO]:
         raise
 
 
-def _check_name(name: object) -> None:
+def check_name(name: object) -> None:
+    """Refuse a name that the store format does not allow for a snapshot.
+
+    Raises:
+        SnapshotNameError: If the name is not a string, or not one that the format allows.
+    """
     if not isinstance(name, str):
         # By its type: the usual cause is a table given as the name, which would print its cells.
         msg = (

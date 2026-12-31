@@ -1,8 +1,7 @@
 # User guide
 
 ```{note}
-This guide grows with each phase of the roadmap. It will also cover verifying in CI, reading a diff,
-and accepting an intended change.
+This guide grows with each phase of the roadmap. It will also cover reading a diff.
 ```
 
 ## Installation
@@ -14,12 +13,14 @@ pip install icecrown
 ```
 
 The only runtime dependency is `pyarrow`. DataFrames need the optional extra for pandas:
-`pip install "icecrown[pandas]"`.
+`pip install "icecrown[pandas]"`. A [database](#databases) needs `pip install "icecrown[sql]"` and the
+driver of the database.
 
 ## Freeze and verify
 
 `freeze` records the fingerprints of a table as the baseline of a snapshot, and `verify` compares
-another table with it. Both take a `pyarrow.Table` or a `pandas.DataFrame`.
+another table with it. Both take a `pyarrow.Table`, a `pandas.DataFrame` or a
+[reference to a file or a database](#references).
 
 ```python
 import icecrown
@@ -38,10 +39,36 @@ orders: drift. 1200 rows, as in the baseline.
 ```
 
 The baseline is the file `.icecrown/snapshots/orders.json`; the
-[store format](reference/store-format.md) describes it. `freeze` never replaces a baseline: delete
-the file to freeze the snapshot again. The check is made before the write, so two `freeze` calls for
+[store format](reference/store-format.md) describes it. `freeze` never replaces a baseline:
+[`accept`](#accept-a-change) does. The check is made before the write, so two `freeze` calls for
 one new name at the same time can both succeed, and the last one stays. When `freeze` refuses
 anything, it writes nothing.
+
+### Accept a change
+
+When the drift is intended, `accept` replaces the baseline with one of the new table, and the commit that
+changes the file is the record:
+
+```python
+icecrown.accept(todays_orders, "orders")
+```
+
+It takes the arguments of `freeze`, and returns what it recorded. An option that you leave out, or give as
+`None`, keeps its value:
+
+- The [capture options](#options) and `column_fingerprints` stay as the baseline has them. An option that
+  you give replaces the recorded one as a whole: `rounding={"amount": 3}` drops the rounding of every other
+  column. `rounding={}` and `schema=pyarrow.schema([])` clear theirs.
+- `frozen_copy` is kept when the store folder holds a copy, which is then replaced as well. The baseline
+  does not say whether there was one, so in a clone without the copy, give `frozen_copy=True` to write it.
+  `frozen_copy=False` deletes the copy once the new baseline is written. If that call is interrupted, repeat
+  it, because a copy left behind counts as one to keep.
+- `url_env` is not recorded, so give it each time if the variable is not `ICECROWN_DB_URL`.
+
+When the new table no longer has a column that the recorded `schema` or `rounding` names, `accept` raises an
+`OptionError`: give that option without the column. Without a baseline it raises a `BaselineNotFoundError`,
+and it does not replace a baseline file that cannot be read: restore that file, or delete it and freeze the
+snapshot again. When `accept` refuses anything, it writes nothing.
 
 ### What to commit
 
@@ -62,11 +89,12 @@ that line yourself.
 | `index` | `None` | Whether the [index of a DataFrame](#dataframes) is data |
 | `column_fingerprints` | `True` | Whether to record a fingerprint of each column, which names the columns that changed |
 | `frozen_copy` | `False` | Whether to keep the values too, in `.icecrown/frozen/`, which [`.gitignore`](#what-to-commit) keeps out of version control; it [holds your data](#what-the-store-reveals) |
+| `url_env` | `None` | For a reference to a [database](#databases): the name of the environment variable that holds the URL, never the URL itself. `None` means `ICECROWN_DB_URL` |
 | `directory` | `".icecrown"` | The store folder |
 
 `verify` uses the options that the baseline recorded, so it needs only the table, the name and the
 `directory`. It accepts the first six as well, and raises an `OptionError` when one differs from the
-recorded value.
+recorded value. A baseline does not record `url_env`.
 
 Rounding does not absorb every small difference: two values that differ only in the last bit can lie on
 either side of a rounding boundary, and then round to different results. With `rounding={"amount": 2}`,
@@ -85,8 +113,10 @@ values in version control; the [store format](reference/store-format.md#frozen-c
 
 ### The result
 
-Drift is a result, not an exception. The result is true when the table matches, `str(result)` is the
-report above, and these attributes hold its parts:
+Drift is a result, not an exception. The result is true when the table matches, and `str(result)` is the
+report above. The report names at most ten columns of each kind and gives at most ten notes, with a count
+of the rest, and leaves out the middle of a name or a note of more than 300 characters. These attributes
+hold everything:
 
 | Attribute | Holds |
 |---|---|
@@ -101,12 +131,13 @@ report above, and these attributes hold its parts:
 A table can drift without a changed column: the same values, paired differently across rows, are
 reported as a note.
 
-Data that cannot be fingerprinted, an invalid option and a missing baseline raise an error that derives
-from `icecrown.IcecrownError`. Three kinds of error do not: a file-system error, such as a missing
-permission or a full disk, stays the `OSError` that Python raised; an argument that Python itself cannot
-use, such as a number or a path with a null character for `directory`, may raise a `TypeError` or a
-`ValueError`; and malformed Arrow data, such as run ends that do not increase, may raise an error of
-pyarrow.
+Data that cannot be fingerprinted, an invalid option, a malformed reference (`ConfigError`), a source
+that cannot be read (`SourceError`) and a missing baseline raise an error that derives from
+`icecrown.IcecrownError`. Three kinds of error do not: a file-system error in the store folder, such as
+a missing permission or a full disk, stays the `OSError` that Python raised; an argument that Python
+itself cannot use, such as a number or a path with a null character for `directory`, may raise a
+`TypeError` or a `ValueError`; and malformed Arrow data, such as run ends that do not increase, may raise
+an error of pyarrow.
 
 ### Refused columns
 
@@ -121,6 +152,235 @@ surprise:
   every instant: `table["paid_at"].cast(pyarrow.timestamp("us", "Europe/Paris"))`, or for a datetime
   column of a DataFrame `frame["paid_at"].dt.tz_convert("Europe/Paris")`. Convert an `object` column with
   `pandas.to_datetime(frame["paid_at"], utc=True)` first.
+
+### References
+
+A reference is a string or a path that names the data, in place of the table:
+
+```python
+icecrown.freeze("exports/orders.parquet", "orders")
+icecrown.verify("exports/orders.parquet", "orders")
+```
+
+The suffix says how to read a file, in upper or lower case. Where the suffix is another one, put the name
+of the source in front, in a string: `"parquet:exports/orders.dat"`. A relative path starts at the working
+directory.
+
+| Source | Suffix | Reads |
+|---|---|---|
+| `parquet` | `.parquet` | One Parquet file, with every column that it holds |
+| `csv` | `.csv` | One [CSV file](#csv-files), as text apart from the columns that `schema` declares |
+| `sql` | `.sql` | The result of the query in the file, or, as `"sql:orders"`, a table of a [database](#databases) |
+
+Only local files are read: a reference with a URI scheme, such as `s3://`, is refused. Download the file
+first.
+
+pandas writes the index of a DataFrame into a CSV file as a column, unless told `index=False`, and a column
+counts as data here. Into a Parquet file it writes an index as a column too, apart from a `RangeIndex`, such
+as the default one or that of the slice `frame[3:6]`: that one is only in the metadata of the file, which is
+not read. When such an index is data, make it a column before you write the file:
+`frame.reset_index().to_parquet(path)`.
+
+A Parquet file with timestamps of the legacy type INT96 is refused with a `SourceError` when one of them
+does not fit in nanoseconds, which reach from 1677 to 2262. Versions of pyarrow before 23 also wrote some
+times before 1970 in a form that does not fit. Write the file again with another type of timestamp.
+
+### CSV files
+
+A CSV file has no types, and none are guessed: every column is text, so `001` stays `001`. Declare the
+types of the others with `schema`. The baseline records them, and `verify` applies them again:
+
+```python
+schema = pyarrow.schema({"order_id": pyarrow.int64(), "amount": pyarrow.decimal128(12, 2)})
+icecrown.freeze("exports/orders.csv", "orders", schema=schema)
+icecrown.verify("exports/orders.csv", "orders")
+```
+
+A number column without a declared type is text, and does not match the same column of a DataFrame.
+
+The format is fixed: UTF-8, with or without a byte-order mark; commas; double quotes, doubled inside a
+quoted value, which may hold line breaks; and a first row with the column names. Read a file of another
+format with pyarrow or pandas, and pass the table. A quote inside a value that does not start with one is
+part of the value.
+
+A file is refused with a `SourceError` when it:
+
+- is empty, or is a header alone without a line break after it;
+- is not UTF-8;
+- names a column twice;
+- has a row with another number of fields than the header, or a blank line and more than one column;
+- has text after the closing quote of a value, as in `"big" one`;
+- ends inside a quoted value.
+
+A row longer than 16 MiB may be refused too.
+
+An empty field is the empty string in a text column, and a missing value in a column declared as another
+type. No other text means a missing value: `NULL` and `NA` are text. A value must denote exactly one value
+of the declared type:
+
+| Declared type | Accepted text |
+|---|---|
+| integer | Digits with an optional sign: `42`, `-7`, `001`. Not `1.0` or `0x1F` |
+| float | A decimal number, also with an exponent, read as the nearest float; `inf`, `infinity` and `nan` in any case. Not a number beyond the range of the type |
+| decimal | A decimal number, also with an exponent, that the declared precision and scale hold without rounding: `1.50` and `1.500`, but not `1.505`, for a scale of 2 |
+| boolean | `true` and `false` in any case. Not `0` or `1` |
+| date | `2026-03-01` |
+| time | `14:30`, `14:30:05`, `14:30:05.25` |
+| timestamp | A date, or a date and a time with a space or a `T` between them. Not with a UTC offset |
+| timestamp with a time zone | A date and a time with a UTC offset: `2026-03-01 14:30:05Z`, `+01`, `+0100` or `+01:00` |
+
+A fraction of a second must fit the declared unit. Spaces around a value are not accepted. Binary, duration
+and `float16` columns cannot be parsed from text.
+
+When a value does not fit, `freeze` raises a `DeclaredSchemaError`, and `verify` reports the column as
+unfit.
+
+### Databases
+
+A database is read through SQLAlchemy, so it needs the `sql` extra and the driver of the database. A
+reference is a query file or, in a string, a table or view, with its schema in front if that is not the
+default one:
+
+```python
+icecrown.freeze("queries/monthly.sql", "monthly")
+icecrown.freeze("sql:sales.orders", "orders", url_env="WAREHOUSE_URL")
+```
+
+The URL of the database, such as `postgresql+psycopg://user:password@host/shop`, comes only from an
+environment variable: `ICECROWN_DB_URL`, or the one that `url_env` names. It is never written to a baseline
+or shown in an error. An error of the database is reported by its class and code alone, because its text can
+hold the URL or a value: run the query in another client to see the text.
+
+A query file is UTF-8 and holds one `SELECT` statement, which is run as it is written, without parameters.
+Reading happens in one transaction, which is always rolled back. That is no protection from a query that
+ends the transaction itself, or from a database that commits some statements at once, as MySQL does with
+`CREATE TABLE`: use an account that may only read.
+
+With `row_order=True` the reference has to be a query file with an `ORDER BY` outside any parenthesis,
+because a database returns the rows of a table in any order. Order by columns that are unique together, or
+rows that tie can still change places.
+
+The type of a column follows the values that the driver returns, for a table as for a query:
+
+| Python type of the values | Arrow type |
+|---|---|
+| `bool`, `float`, `str` | `bool`, `double`, `string` |
+| `int` | `int64`; a larger integer is refused |
+| `bytes`, `bytearray`, `memoryview` | `binary` |
+| `Decimal` | `decimal128(38, s)`, or `decimal256(76, s)` when that is too small, with the most decimal places among the values as `s`; NaN and infinity are refused |
+| `date` | `date32[day]` |
+| `datetime` | `timestamp[us]`, or `timestamp[us, tz=UTC]` with a time zone |
+| `time` without a time zone | `time64[us]` |
+| `timedelta` | `duration[us]` |
+| `uuid.UUID` | `string` |
+
+A column with values of another type, such as JSON or an array, or of more than one type, is refused: cast it
+in a query file, for example to text. Three things can surprise:
+
+- **A column without any value** has no type. When it can be empty at times, declare its type with `schema`.
+- **SQLite** has no type for a date, a timestamp or a decimal: its driver returns the text or number that is
+  stored.
+- **Another driver** for the same database can return other types, and then the fingerprint differs.
+
+### The configuration file
+
+`icecrown.toml` declares each snapshot once, for the [`icecrown` command](#the-command). The Python functions
+`freeze`, `verify` and `accept` do not read the file. It is UTF-8, with or without a byte-order mark.
+
+```toml
+[snapshots.orders]
+source = "exports/orders.csv"
+schema = { order_id = "int64", amount = "decimal128(12, 2)", day = "date32[day]" }
+
+[snapshots.ledger]
+source = "exports/ledger.parquet"
+rounding = { balance = 6 }
+row_order = true          # default false
+column_order = true       # default false
+nan_is_null = false       # default true
+column_fingerprints = false  # default true
+frozen_copy = true        # default false
+
+[snapshots.monthly]
+source = "queries/monthly.sql"
+url_env = "WAREHOUSE_URL"  # default ICECROWN_DB_URL
+```
+
+The name of a snapshot follows `snapshots.`, and stands in quotes when it holds a dot:
+`[snapshots."orders.v2"]`. `source` is a [reference](#references) and the only key that is required; a
+relative path in it starts at the folder of the file. The other keys are [the options of `freeze`](#options),
+with the same defaults:
+
+- `schema` gives each type by the name that pyarrow prints for it, one of the
+  [type names](reference/store-format.md#type-names) of a baseline: a `pyarrow.float64()` is `"double"`.
+- `url_env` is only for a [database](#databases), and names the environment variable. The URL itself never
+  belongs in the file.
+- `index` is not a key, because a reference is never a DataFrame.
+
+The file is the whole declaration: an option that it leaves out has its default, whatever the baseline
+recorded. When the two disagree, `icecrown verify` is an error until you correct the file or run
+`icecrown accept`. Two keys are not compared, because a baseline does not record them: `url_env`, and
+`frozen_copy`, whose change takes effect at the next `icecrown accept`. An unknown key, a value of another type or an invalid name is a `ConfigError` that says where it
+is, such as `snapshots.ledger.rounding.balance`. The baselines are in `.icecrown/`, beside the file.
+
+### The command
+
+`icecrown` does the same from a shell or a CI job, for the snapshots that
+[`icecrown.toml`](#the-configuration-file) declares:
+
+| Command | Does |
+|---|---|
+| `icecrown freeze NAME` | Records the baseline of a snapshot that has none |
+| `icecrown verify NAME` | Compares the data with the baseline |
+| `icecrown accept NAME` | Replaces the baseline with one of the current data, and with the options that the file declares now |
+| `icecrown status` | Lists the declared snapshots and whether each has a baseline, without reading any data |
+| `icecrown --version` | Prints the version |
+
+```console
+$ icecrown status
+orders: no baseline
+$ icecrown freeze orders
+orders: frozen. 1200 rows, 3 columns.
+  baseline: .icecrown/snapshots/orders.json
+$ icecrown verify orders
+orders: drift. 1200 rows, as in the baseline.
+  changed: amount
+$ icecrown accept orders
+orders: accepted. 1200 rows, 3 columns.
+  baseline: .icecrown/snapshots/orders.json
+```
+
+The first four take two flags, after the name of the command:
+
+- `--config PATH` names the configuration file. The default is `icecrown.toml` in the working directory.
+- `--quiet`, or `-q`, writes nothing but errors, so drift shows in the exit code alone.
+
+There is no flag for a URL or a query, because both would end up in the history of the shell and in CI logs.
+An error of the command shows `(a URL, not shown)` in place of anything that looks like a URL, also when it
+is the name of a column.
+Reports go to standard output and errors to standard error. An interactive terminal also shows a banner of
+one line, unless `NO_COLOR` is set. `python -m icecrown` is the same command.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The data matches, or the command did what it was asked to |
+| 1 | Drift |
+| 2 | A mistake in the arguments, in `icecrown.toml` or in an option, an environment variable that is not set, a missing extra or database driver, a baseline that cannot be used, or a file that the system refuses to read or write, such as one in the store folder |
+| 3 | The snapshot has no baseline |
+| 4 | The source cannot be read, or holds data that cannot be fingerprinted |
+| 5 | An unexpected internal error. Its text is not shown, because it can hold a value; please report it |
+| 130 | Interrupted with Ctrl+C |
+
+A failure while Python starts or imports the package, such as a broken installation of pyarrow, happens
+before the command can catch it, and Python then exits with 1 too. A CI job that must tell drift from a
+broken installation runs `icecrown --version` first:
+
+```bash
+icecrown --version || exit 5
+icecrown verify orders
+```
 
 ### DataFrames
 

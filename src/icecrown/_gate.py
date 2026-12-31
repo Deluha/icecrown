@@ -1,4 +1,4 @@
-"""The gate: freeze the baseline of a table, and verify another table against it."""
+"""The gate: freeze the baseline of a table, verify another table against it, or accept that one."""
 
 from __future__ import annotations
 
@@ -10,14 +10,21 @@ import pyarrow as pa
 
 from icecrown._errors import OptionError
 from icecrown._frozen import delete_copy, write_copy
+from icecrown._messages import bounded, counted, printable
 from icecrown._soul import CaptureOptions, Column, Soul, capture, require_bool
-from icecrown._sources import read_table
-from icecrown._store import read_baseline, refuse_existing, write_baseline
+from icecrown._sources import Request, read_table
+from icecrown._store import (
+    baseline_path,
+    frozen_path,
+    read_baseline,
+    refuse_existing,
+    write_baseline,
+)
 from icecrown._types import LogicalType, logical_type
 
 if TYPE_CHECKING:
     import os
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Collection, Iterable, Mapping
 
     import pandas as pd
 
@@ -61,10 +68,12 @@ class VerifyResult:
     def __str__(self) -> str:
         """Return the report: one line for the outcome, then one for each kind of difference.
 
-        An unprintable character, such as a line break in a column name, is escaped.
+        Each kind names at most ten columns, and at most ten notes follow, with a count of the
+        rest. A name or a note of more than 300 characters loses its middle. The attributes hold
+        everything. An unprintable character, such as a line break in a column name, is escaped.
         """
         count, frozen = self.actual.row_count, self.baseline.row_count
-        rows = f"{count} row" if count == 1 else f"{count} rows"
+        rows = counted(count, "row")
         if self.matches:
             lines = [f"{self.baseline.name}: match. {rows}."]
         else:
@@ -81,14 +90,16 @@ class VerifyResult:
             ],
             "unfit": self.unfit_columns,
         }
-        lines += [f"  {kind}: {', '.join(names)}" for kind, names in found.items() if names]
-        lines += [f"  note: {note}" for note in self.notes]
+        lines += [
+            f"  {kind}: {', '.join(bounded(names))}" for kind, names in found.items() if names
+        ]
+        lines += [f"  note: {note}" for note in bounded(self.notes)]
         # Else a column name could forge a line of the report.
-        return "\n".join(_printable(line) for line in lines)
+        return "\n".join(printable(line) for line in lines)
 
 
 def freeze(  # noqa: PLR0913  # the capture options, by keyword
-    table: pa.Table | pd.DataFrame,
+    table: pa.Table | pd.DataFrame | str | os.PathLike[str],
     name: str,
     *,
     schema: pa.Schema | None = None,
@@ -99,14 +110,17 @@ def freeze(  # noqa: PLR0913  # the capture options, by keyword
     index: bool | None = None,
     column_fingerprints: bool = True,
     frozen_copy: bool = False,
+    url_env: str | None = None,
     directory: str | os.PathLike[str] = ".icecrown",
 ) -> Soul:
     """Freeze a table: record its fingerprints as the baseline of a snapshot.
 
-    Nothing is written when anything is refused.
+    Nothing is written when anything is refused. `accept` replaces a baseline that exists.
 
     Args:
-        table: The table to freeze.
+        table: The table to freeze, or a reference to it: the path of a Parquet, CSV or
+            SQL query file, relative to the working directory, with `parquet:` or `csv:` in front
+            when the suffix is another one; or `sql:` and the name of a database table.
         name: The name of the snapshot, which names its files.
         schema: The Arrow type to convert each named column to before hashing.
         rounding: The number of decimal places, from 0 to 15, of each float column to round.
@@ -114,10 +128,12 @@ def freeze(  # noqa: PLR0913  # the capture options, by keyword
         column_order: Whether the order of the columns counts.
         nan_is_null: Whether a NaN is a missing value.
         index: Whether the index of a DataFrame is data. None drops the default index and refuses
-            any other. It has no effect on an Arrow table.
+            any other. It has no effect on an Arrow table or a reference.
         column_fingerprints: Whether to record a fingerprint of each column, without which `verify`
             cannot name the columns that changed.
         frozen_copy: Whether to keep the values as well, in a Parquet file beside the baseline.
+        url_env: The name of the environment variable that holds the URL of a database, never the
+            URL itself. Only for a reference; None means `ICECROWN_DB_URL`.
         directory: The store folder, which is created if needed.
 
     Returns:
@@ -127,6 +143,9 @@ def freeze(  # noqa: PLR0913  # the capture options, by keyword
         SnapshotNameError: If the name is not one that the store format allows.
         BaselineExistsError: If the snapshot already has a baseline.
         OptionError: If an option is invalid or does not fit the table.
+        ConfigError: If the reference is malformed or names no known source, or if a database needs
+            an extra or an environment variable that is missing.
+        SourceError: If the source that the reference names cannot be read.
         UnsupportedDataError: If the table holds something that cannot be fingerprinted.
         DeclaredSchemaError: If a declared type is unsupported, or a column does not fit the type
             declared for it.
@@ -134,8 +153,6 @@ def freeze(  # noqa: PLR0913  # the capture options, by keyword
     """
     folder = Path(directory)
     refuse_existing(folder, name)
-    require_bool("column_fingerprints", column_fingerprints)
-    require_bool("frozen_copy", frozen_copy)
     options = CaptureOptions(
         schema=None if schema is None else _declared_types(schema),
         rounding={} if rounding is None else rounding,
@@ -144,9 +161,115 @@ def freeze(  # noqa: PLR0913  # the capture options, by keyword
         nan_is_null=nan_is_null,
         index=index,
     )
-    arrived = read_table(table, index=index)
-    _refuse_absent("schema", options.schema or {}, arrived)
-    _refuse_absent("rounding", options.rounding, arrived)
+    return _record(
+        table,
+        name,
+        options,
+        column_fingerprints=column_fingerprints,
+        frozen_copy=frozen_copy,
+        url_env=url_env,
+        folder=folder,
+    )
+
+
+def accept(  # noqa: PLR0913  # the capture options, by keyword
+    table: pa.Table | pd.DataFrame | str | os.PathLike[str],
+    name: str,
+    *,
+    schema: pa.Schema | None = None,
+    rounding: Mapping[str, int] | None = None,
+    row_order: bool | None = None,
+    column_order: bool | None = None,
+    nan_is_null: bool | None = None,
+    index: bool | None = None,
+    column_fingerprints: bool | None = None,
+    frozen_copy: bool | None = None,
+    url_env: str | None = None,
+    directory: str | os.PathLike[str] = ".icecrown",
+) -> Soul:
+    """Accept a table: replace the baseline of a snapshot with one of this table.
+
+    An option that is left out keeps the value of the baseline that is replaced, and one that is
+    given replaces it. Nothing is written when anything is refused.
+
+    Args:
+        table: The table to accept, or a reference to it, as for `freeze`.
+        name: The name of the snapshot.
+        schema: As for `freeze`; None for the recorded one, as for each option below. A schema
+            without columns clears the recorded one.
+        rounding: As for `freeze`. An empty mapping clears the recorded one.
+        row_order: As for `freeze`.
+        column_order: As for `freeze`.
+        nan_is_null: As for `freeze`.
+        index: As for `freeze`.
+        column_fingerprints: As for `freeze`; None records them if the baseline has them.
+        frozen_copy: As for `freeze`; None keeps a copy if the store folder has one.
+        url_env: As for `freeze`. A baseline does not record it, so None means `ICECROWN_DB_URL`.
+        directory: The store folder.
+
+    Returns:
+        The soul that was recorded.
+
+    Raises:
+        SnapshotNameError: If the name is not one that the store format allows.
+        BaselineNotFoundError: If the snapshot has no baseline.
+        BaselineFormatError: If the baseline file cannot be read.
+        OptionError: If an option, given or recorded, is invalid or does not fit the table.
+        ConfigError: If the reference is malformed or names no known source, or if a database needs
+            an extra or an environment variable that is missing.
+        SourceError: If the source that the reference names cannot be read.
+        UnsupportedDataError: If the table holds something that cannot be fingerprinted.
+        DeclaredSchemaError: If a declared type is unsupported, or a column does not fit the type
+            declared for it.
+        FrozenCopyError: If a frozen copy is kept or asked for and cannot hold a column.
+    """
+    folder = Path(directory)
+    baseline = read_baseline(folder, name)
+    given = _given_options(
+        schema,
+        rounding=rounding,
+        row_order=row_order,
+        column_order=column_order,
+        nan_is_null=nan_is_null,
+        index=index,
+    )
+    if column_fingerprints is None:
+        column_fingerprints = has_column_fingerprints(baseline)
+    if frozen_copy is None:
+        frozen_copy = frozen_path(folder, name).exists()
+    return _record(
+        table,
+        name,
+        replace(baseline.options, **given),  # type: ignore[arg-type]  # checked when it runs
+        column_fingerprints=column_fingerprints,
+        frozen_copy=frozen_copy,
+        url_env=url_env,
+        folder=folder,
+        given=given.keys(),
+    )
+
+
+def _record(  # noqa: PLR0913  # what `freeze` and `accept` share, by keyword
+    table: pa.Table | pd.DataFrame | str | os.PathLike[str],
+    name: str,
+    options: CaptureOptions,
+    *,
+    column_fingerprints: bool,
+    frozen_copy: bool,
+    url_env: str | None,
+    folder: Path,
+    given: Collection[str] = ("schema", "rounding"),
+) -> Soul:
+    """Capture a table and write its baseline, and its copy if asked, in place of any there.
+
+    `given` names the options that come from the caller and not from the replaced baseline.
+    """
+    require_bool("column_fingerprints", column_fingerprints)
+    require_bool("frozen_copy", frozen_copy)
+    request = Request(schema=options.schema, row_order=options.row_order, url_env=url_env)
+    arrived = read_table(table, index=options.index, request=request)
+    _refuse_absent("schema", options.schema or {}, arrived, recorded="schema" not in given)
+    _refuse_absent("rounding", options.rounding, arrived, recorded="rounding" not in given)
     captured = capture(
         arrived,
         name,
@@ -158,21 +281,30 @@ def freeze(  # noqa: PLR0913  # the capture options, by keyword
         if column.name in options.rounding and column.type != LogicalType.FLOAT.value:
             msg = (
                 f'The option rounding names the column "{column.name}", which is hashed as '
-                f"{column.type}, and only a float can be rounded. Leave the column out of the "
-                "rounding, or declare it as a float in the schema."
+                f"{column.type}, and only a float can be rounded. Give the option "
+                "without that column, or declare the column as a float in the schema."
             )
             raise OptionError(msg)
+    # Without an earlier baseline, a copy that was left goes first, so that a `freeze` that cannot
+    # delete it writes no baseline and can be run again. The price is that the copy is gone when the
+    # baseline then cannot be written.
+    replaces = baseline_path(folder, name).exists()
+    if not frozen_copy and not replaces:
+        delete_copy(folder, name)
+    # Otherwise it goes last, because the earlier baseline needs it until the new one is there.
+    # So an interruption leaves at most the copy of another baseline. `read_copy` refuses it unless
+    # the fingerprints are equal, but a later `accept` that is not told whether to keep a copy finds
+    # it and writes a new one in its place.
     if frozen_copy:
         write_copy(folder, captured)
-    else:
-        delete_copy(folder, name)
-    # Last, so that an interruption leaves at most a copy without a baseline.
     write_baseline(folder, captured.soul)
+    if not frozen_copy and replaces:
+        delete_copy(folder, name)
     return captured.soul
 
 
 def verify(  # noqa: PLR0913  # the capture options, by keyword
-    table: pa.Table | pd.DataFrame,
+    table: pa.Table | pd.DataFrame | str | os.PathLike[str],
     name: str,
     *,
     schema: pa.Schema | None = None,
@@ -181,6 +313,7 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
     column_order: bool | None = None,
     nan_is_null: bool | None = None,
     index: bool | None = None,
+    url_env: str | None = None,
     directory: str | os.PathLike[str] = ".icecrown",
 ) -> VerifyResult:
     """Compare a table with the baseline of a snapshot.
@@ -189,7 +322,7 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
     to be the recorded one, so that a call which spells its options out cannot disagree unnoticed.
 
     Args:
-        table: The table to verify.
+        table: The table to verify, or a reference to it, as for `freeze`.
         name: The name of the snapshot.
         schema: As for `freeze`; None for the recorded one, as for each option below.
         rounding: As for `freeze`.
@@ -197,6 +330,7 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
         column_order: As for `freeze`.
         nan_is_null: As for `freeze`.
         index: As for `freeze`. It may also be given when `freeze` was not told.
+        url_env: As for `freeze`. A baseline does not record it.
         directory: The store folder.
 
     Returns:
@@ -208,30 +342,47 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
         BaselineFormatError: If the baseline file cannot be read.
         OptionError: If an option is invalid or differs from the recorded one, or if nothing says
             whether the index of a DataFrame is data.
+        ConfigError: If the reference is malformed or names no known source, or if a database needs
+            an extra or an environment variable that is missing.
+        SourceError: If the source that the reference names cannot be read.
         DeclaredSchemaError: If a declared type is unsupported.
         UnsupportedDataError: If the table holds something that cannot be fingerprinted.
     """
     baseline = read_baseline(Path(directory), name)
     options = _agreed_options(
         baseline.options,
-        {
-            "schema": None if schema is None else _declared_types(schema),
-            "rounding": rounding,
-            "row_order": row_order,
-            "column_order": column_order,
-            "nan_is_null": nan_is_null,
-            "index": index,
-        },
+        _given_options(
+            schema,
+            rounding=rounding,
+            row_order=row_order,
+            column_order=column_order,
+            nan_is_null=nan_is_null,
+            index=index,
+        ),
     )
-    arrived = read_table(table, index=options.index)
+    request = Request(schema=options.schema, row_order=options.row_order, url_env=url_env)
+    arrived = read_table(table, index=options.index, request=request)
     captured = capture(
         arrived,
         name,
         options,
-        column_fingerprints=any(column.fingerprint is not None for column in baseline.columns),
+        column_fingerprints=has_column_fingerprints(baseline),
         keep_unfit=True,
     )
     return _compare(baseline, captured.soul, captured.unfit, arrived.schema)
+
+
+def _given_options(schema: pa.Schema | None, **others: object) -> dict[str, object]:
+    """Return the capture options that a caller gave, without those left at None."""
+    types = None if schema is None else _declared_types(schema)
+    arguments = {"schema": types, **others}
+    return {option: value for option, value in arguments.items() if value is not None}
+
+
+def has_column_fingerprints(baseline: Soul) -> bool:
+    """Return whether a baseline has the fingerprint of each column."""
+    # Without columns the file does not say, and the default of `freeze` applies.
+    return not baseline.columns or any(column.fingerprint for column in baseline.columns)
 
 
 def _declared_types(schema: pa.Schema) -> dict[str, pa.DataType]:
@@ -252,20 +403,23 @@ def _declared_types(schema: pa.Schema) -> dict[str, pa.DataType]:
     return declared
 
 
-def _refuse_absent(option: str, names: Iterable[str], table: pa.Table) -> None:
+def _refuse_absent(option: str, names: Iterable[str], table: pa.Table, *, recorded: bool) -> None:
+    origin, remedy = "", "Correct the name, or leave it out."
+    if recorded:
+        origin = " that the baseline recorded"
+        remedy = f"Give the option {option} without that column."
     for name in names:
         if name not in table.column_names:
             # As a literal, because a name that cannot be written as UTF-8 cannot be printed.
             msg = (
-                f"The option {option} names the column {name!r}, which the table does not have. "
-                "Correct the name, or leave it out."
+                f"The option {option}{origin} names the column {name!r}, which the table does "
+                f"not have. {remedy}"
             )
             raise OptionError(msg)
 
 
-def _agreed_options(recorded: CaptureOptions, arguments: Mapping[str, object]) -> CaptureOptions:
-    """Return the recorded options, after a check that the arguments of `verify` say the same."""
-    given = {option: value for option, value in arguments.items() if value is not None}
+def _agreed_options(recorded: CaptureOptions, given: Mapping[str, object]) -> CaptureOptions:
+    """Return the recorded options, after a check that the ones given to `verify` say the same."""
     # Making the options checks the arguments and brings them to the form of the recorded ones.
     options = replace(recorded, **given)  # type: ignore[arg-type]  # checked when it runs
     for option in given:
@@ -273,7 +427,7 @@ def _agreed_options(recorded: CaptureOptions, arguments: Mapping[str, object]) -
         if now != was and not (option == "index" and was is None):
             msg = (
                 f"The option {option} is {now!r}, and the baseline was frozen with {was!r}. Leave "
-                "the argument out to use the recorded value, or freeze the snapshot again."
+                "the argument out to use the recorded value, or replace the baseline with accept."
             )
             raise OptionError(msg)
     return options
@@ -360,10 +514,3 @@ def _column_notes(
 
 def _by_name(soul: Soul) -> dict[str, Column]:
     return {column.name: column for column in soul.columns}
-
-
-def _printable(line: str) -> str:
-    return "".join(
-        character if character.isprintable() else character.encode("unicode_escape").decode()
-        for character in line
-    )

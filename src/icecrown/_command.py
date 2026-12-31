@@ -1,0 +1,213 @@
+"""What the `icecrown` command does: its subcommands, their report and the exit codes."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, fields
+from enum import IntEnum
+from typing import TYPE_CHECKING, Any
+
+from icecrown._config import load_config
+from icecrown._errors import (
+    BaselineNotFoundError,
+    ConfigError,
+    IcecrownError,
+    OptionError,
+    SourceError,
+    UnsupportedDataError,
+)
+from icecrown._gate import accept, freeze, has_column_fingerprints, verify
+from icecrown._messages import bounded, counted, without_urls
+from icecrown._soul import CaptureOptions
+from icecrown._sources import anchor_reference
+from icecrown._store import baseline_path, read_baseline
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from icecrown._config import Config, Snapshot
+    from icecrown._soul import Soul
+
+_ISSUES = "https://github.com/Deluha/icecrown/issues"
+
+
+class ExitCode(IntEnum):
+    """The exit codes, which the user guide lists."""
+
+    MATCH = 0
+    DRIFT = 1
+    USAGE = 2  # also what argparse exits with
+    NO_BASELINE = 3
+    SOURCE = 4
+    INTERNAL = 5
+    INTERRUPTED = 130  # as a shell reports a program that Ctrl+C ended
+
+
+# The first class that fits counts, so a subclass stands before its base.
+_CODES: tuple[tuple[type[Exception], ExitCode], ...] = (
+    (BaselineNotFoundError, ExitCode.NO_BASELINE),
+    (SourceError, ExitCode.SOURCE),
+    (UnsupportedDataError, ExitCode.SOURCE),
+    (IcecrownError, ExitCode.USAGE),
+    (OSError, ExitCode.USAGE),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Outcome:
+    """How a subcommand ended: its exit code, and the lines of its report."""
+
+    code: ExitCode
+    lines: tuple[str, ...]
+
+
+def run_status(path: Path) -> Outcome:
+    """Say which declared snapshots have a baseline, without reading a source or a baseline.
+
+    Args:
+        path: The path of the configuration file.
+
+    Raises:
+        ConfigError: If the file is not valid.
+    """
+    config = load_config(path)
+    lines = []
+    for snapshot in config.snapshots:
+        exists = baseline_path(config.directory, snapshot.name).exists()
+        lines.append(f"{snapshot.name}: {'has a baseline' if exists else 'no baseline'}")
+    return Outcome(ExitCode.MATCH, tuple(lines) or (f"{path} declares no snapshots.",))
+
+
+def run_gate(command: str, path: Path, name: str) -> Outcome:
+    """Freeze, verify or accept a declared snapshot.
+
+    Args:
+        command: One of `GATE`.
+        path: The path of the configuration file.
+        name: The name of the snapshot.
+
+    Raises:
+        IcecrownError: As the function of the same name does; also a `ConfigError` if the file is
+            not valid or does not declare the snapshot, and an `OptionError` if `verify` finds
+            that the file and the baseline disagree.
+    """
+    config = load_config(path)
+    for snapshot in config.snapshots:
+        if snapshot.name == name:
+            return GATE[command](config, snapshot)
+    declared = ", ".join(bounded([one.name for one in config.snapshots])) or "none"
+    msg = (
+        f'{path}: There is no snapshot "{name}". Correct the name, or declare the snapshot in the '
+        f"file. The declared ones are: {declared}."
+    )
+    raise ConfigError(msg)
+
+
+def explain(err: Exception) -> tuple[ExitCode, str]:
+    """Return the exit code of an error, and the message to show for it."""
+    code = next((code for kind, code in _CODES if isinstance(err, kind)), ExitCode.INTERNAL)
+    if isinstance(err, IcecrownError):
+        # A URL may have been given as the path of the file, or as a name or a key in it.
+        return code, without_urls(str(err))
+    if isinstance(err, OSError):
+        # Every adapter wraps its own, so this comes from the store or from the output.
+        place = "" if err.filename is None else f"{without_urls(str(err.filename))}: "
+        return code, (
+            f"{place}The system refused to read or write a file "
+            f"({err.strerror or type(err).__name__}). The usual cause is a missing permission in "
+            "the store folder, or a full disk. Correct that, and run the command again."
+        )
+    return code, (
+        f"Unexpected internal error ({type(err).__name__}). Its text is left out, because it can "
+        f"hold a value of the data. Report it, with the command and the versions of Icecrown, "
+        f"Python and pyarrow: {_ISSUES}"
+    )
+
+
+def _freeze(config: Config, snapshot: Snapshot) -> Outcome:
+    return _record(freeze, "frozen", config, snapshot)
+
+
+def _accept(config: Config, snapshot: Snapshot) -> Outcome:
+    _read_baseline(config, snapshot)
+    return _record(accept, "accepted", config, snapshot)
+
+
+def _record(
+    function: Callable[..., Soul], verb: str, config: Config, snapshot: Snapshot
+) -> Outcome:
+    soul = function(
+        anchor_reference(snapshot.source, snapshot.folder),
+        snapshot.name,
+        **_capture_options(snapshot),
+        column_fingerprints=snapshot.column_fingerprints,
+        frozen_copy=snapshot.frozen_copy,
+        url_env=snapshot.url_env,
+        directory=config.directory,
+    )
+    size = f"{counted(soul.row_count, 'row')}, {counted(len(soul.columns), 'column')}"
+    path = baseline_path(config.directory, soul.name)
+    return Outcome(ExitCode.MATCH, (f"{soul.name}: {verb}. {size}.", f"  baseline: {path}"))
+
+
+def _verify(config: Config, snapshot: Snapshot) -> Outcome:
+    _refuse_disagreement(snapshot, _read_baseline(config, snapshot))
+    result = verify(
+        anchor_reference(snapshot.source, snapshot.folder),
+        snapshot.name,
+        **_capture_options(snapshot),
+        url_env=snapshot.url_env,
+        directory=config.directory,
+    )
+    code = ExitCode.MATCH if result else ExitCode.DRIFT
+    return Outcome(code, tuple(str(result).split("\n")))
+
+
+GATE: dict[str, Callable[[Config, Snapshot], Outcome]] = {
+    "freeze": _freeze,
+    "verify": _verify,
+    "accept": _accept,
+}
+"""The subcommands that take the name of a snapshot."""
+
+
+def _capture_options(snapshot: Snapshot) -> dict[str, Any]:
+    """Return every capture option, so that one the file leaves out has its default."""
+    names = ("schema", "rounding", "row_order", "column_order", "nan_is_null")
+    return {name: getattr(snapshot, name) for name in names}
+
+
+def _read_baseline(config: Config, snapshot: Snapshot) -> Soul:
+    """Return the baseline, or say which command makes one."""
+    try:
+        return read_baseline(config.directory, snapshot.name)
+    except BaselineNotFoundError as err:
+        msg = f"{err} Run: icecrown freeze {snapshot.name}"
+        raise BaselineNotFoundError(msg) from err
+
+
+def _refuse_disagreement(snapshot: Snapshot, baseline: Soul) -> None:
+    """Refuse a declaration that is not the one that the baseline was recorded with.
+
+    A frozen copy is not compared: a clone has none, and a switch of branches leaves one behind.
+    """
+    given = _capture_options(snapshot)
+    given["schema"] = dict(zip(snapshot.schema.names, snapshot.schema.types, strict=True))
+    declared = CaptureOptions(**given)
+    differing = [
+        option.name
+        for option in fields(CaptureOptions)
+        if option.name in given
+        and getattr(declared, option.name) != getattr(baseline.options, option.name)
+    ]
+    # Without columns, the baseline does not say.
+    recorded = has_column_fingerprints(baseline)
+    if baseline.columns and recorded != snapshot.column_fingerprints:
+        differing.append("column_fingerprints")
+    if differing:
+        msg = (
+            f'The declaration of snapshot "{snapshot.name}" disagrees with its baseline on: '
+            f"{', '.join(differing)}. An option that the file leaves out has its default. Correct "
+            f"the file, or record the new declaration. Run: icecrown accept {snapshot.name}"
+        )
+        raise OptionError(msg)

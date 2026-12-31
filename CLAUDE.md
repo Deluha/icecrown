@@ -38,7 +38,8 @@ Short form; the full form and its reasons are in
   helpers.
 - **R3** Nothing non-deterministic in a fingerprint path.
 - **R4** No files the user didn't ask for; every test lives under `tests/`.
-- **R5** The core is offline, and so are the tests.
+- **R5** The core is offline, and so are the tests, except the opt-in PostgreSQL job, never part of the
+  CI gate.
 - **R6** A store-format or fingerprint-spec change bumps its version, updates the published spec and
   its test vectors, and — from the 0.1.0 tag on — ships a migration or a clear "freeze again" error
   with a compatibility test.

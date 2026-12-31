@@ -1,0 +1,531 @@
+"""The `icecrown` command: its reports, its errors and its exit codes."""
+
+from __future__ import annotations
+
+import io
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import sysconfig
+from contextlib import closing
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+import icecrown
+from icecrown import _command, _errors, _messages
+from icecrown.__main__ import main
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+GUIDE = Path(__file__).parents[1] / "docs" / "user-guide.md"
+SECRET = "hunter2"  # noqa: S105  # not a password, but what must not be shown
+URL = f"postgresql://user:{SECRET}@host/shop"
+ORDERS = '[snapshots.orders]\nsource = "orders.csv"\n'
+BASELINE = Path(".icecrown/snapshots/orders.json")
+
+
+@pytest.fixture(autouse=True)
+def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Work in a folder with one declared snapshot and its data."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    declare(ORDERS)
+    write("id,amount\n1,2.5\n2,3.5\n")
+    return tmp_path
+
+
+def declare(text: str) -> None:
+    Path("icecrown.toml").write_text(text, encoding="utf-8")
+
+
+def write(text: str, path: str = "orders.csv") -> None:
+    Path(path).write_text(text, encoding="utf-8")
+
+
+@pytest.fixture
+def run(capsys: pytest.CaptureFixture[str]) -> Any:
+    """Return a function that runs the command and returns its exit code, output and errors."""
+
+    def call(*arguments: str) -> tuple[int, str, str]:
+        try:
+            code = main(arguments)
+        except SystemExit as stop:  # from argparse
+            code = int(stop.code or 0)
+        out, err = capsys.readouterr()
+        return int(code), out, err
+
+    return call
+
+
+def raising(error: BaseException) -> Any:
+    def call(*_: object, **__: object) -> None:
+        raise error
+
+    return call
+
+
+# --- Commands -----------------------------------------------------------------------------------
+
+
+def test_freeze_verify_and_accept(run: Any) -> None:
+    baseline = f"  baseline: {BASELINE}\n"
+    assert run("freeze", "orders") == (0, f"orders: frozen. 2 rows, 2 columns.\n{baseline}", "")
+    assert run("verify", "orders") == (0, "orders: match. 2 rows.\n", "")
+    write("id,amount\n1,2.5\n2,9\n")
+    drift = "orders: drift. 2 rows, as in the baseline.\n  changed: amount\n"
+    assert run("verify", "orders") == (1, drift, "")
+    write("id\n1\n")
+    assert run("accept", "orders") == (0, f"orders: accepted. 1 row, 1 column.\n{baseline}", "")
+    assert run("verify", "orders") == (0, "orders: match. 1 row.\n", "")
+
+
+def test_status_reads_neither_a_source_nor_a_baseline(run: Any) -> None:
+    declare('[snapshots.z]\nsource = "gone.csv"\n[snapshots.orders]\nsource = "gone.csv"\n')
+    BASELINE.parent.mkdir(parents=True)
+    BASELINE.write_text("not JSON", encoding="utf-8")
+    assert run("status") == (0, "z: no baseline\norders: has a baseline\n", "")
+
+
+@pytest.mark.parametrize("text", ["", "[snapshots]\n"])
+def test_a_file_without_snapshots(run: Any, text: str) -> None:
+    declare(text)
+    assert run("status") == (0, "icecrown.toml declares no snapshots.\n", "")
+    code, out, err = run("verify", "orders")
+    assert (code, out) == (2, "")
+    assert err.endswith("The declared ones are: none.\n")
+
+
+@pytest.mark.parametrize("arguments", [["--help"], ["verify", "--help"]])
+def test_the_help_is_plain_text(
+    run: Any, arguments: Sequence[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    code, out, err = run(*arguments)
+    assert (code, err) == (0, "")
+    assert out.startswith("usage: icecrown")
+    assert "\x1b" not in out
+
+
+def test_the_version(run: Any) -> None:
+    assert run("--version") == (0, f"icecrown {icecrown.__version__}\n", "")
+
+
+@pytest.mark.parametrize("flag", ["--quiet", "-q"])
+def test_quiet_leaves_only_errors(run: Any, flag: str) -> None:
+    assert run("status", flag) == (0, "", "")
+    assert run("freeze", "orders", flag) == (0, "", "")
+    assert run("verify", "orders", flag) == (0, "", "")
+    write("id\n1\n")
+    assert run("verify", "orders", flag) == (1, "", "")
+    assert run("accept", "orders", flag) == (0, "", "")
+    code, out, err = run("freeze", "orders", flag)
+    assert (code, out) == (2, "")
+    assert "already has a baseline" in err
+
+
+# --- The declaration ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        'schema = { id = "int64" }',
+        "rounding = { amount = 1 }",
+        "row_order = true",
+        "column_order = true",
+        "nan_is_null = false",
+        "column_fingerprints = false",
+    ],
+)
+def test_a_changed_declaration_is_an_error_until_it_is_accepted(run: Any, option: str) -> None:
+    table = pa.table({"id": pa.array([1, 2], pa.int32()), "amount": [2.5, 3.5]})
+    pq.write_table(table, "orders.parquet")
+    plain = '[snapshots.orders]\nsource = "orders.parquet"\n'
+    declare(plain)
+    assert run("freeze", "orders")[0] == 0
+    # First an option that the file adds, then the same one removed from it.
+    for text in (plain + option, plain):
+        declare(text)
+        code, out, err = run("verify", "orders")
+        assert (code, out) == (2, "")
+        assert f"disagrees with its baseline on: {option.split(' ', maxsplit=1)[0]}. " in err
+        assert err.endswith("Run: icecrown accept orders\n")
+        assert run("accept", "orders")[0] == 0
+        assert run("verify", "orders")[0] == 0
+
+
+def test_a_frozen_copy_follows_the_declaration_when_accepted(run: Any) -> None:
+    copy = Path(".icecrown/frozen/orders.parquet")
+    declare(f"{ORDERS}frozen_copy = true\n")
+    assert run("freeze", "orders")[0] == 0
+    copy.unlink()  # as in a clone
+    assert run("verify", "orders")[0] == 0
+    assert run("accept", "orders")[0] == 0
+    assert copy.exists()
+    declare(ORDERS)
+    assert run("verify", "orders")[0] == 0
+    assert run("accept", "orders")[0] == 0
+    assert not copy.exists()
+
+
+def test_a_baseline_without_columns_does_not_say_whether_they_have_fingerprints(run: Any) -> None:
+    pq.write_table(pa.table({}), "orders.parquet")
+    text = '[snapshots.orders]\nsource = "orders.parquet"\ncolumn_fingerprints = false\n'
+    declare(text)
+    assert run("freeze", "orders")[0] == 0
+    assert run("verify", "orders")[0] == 0
+
+
+def test_a_relative_path_starts_at_the_folder_of_the_file(
+    run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write("id\n1\n", "data.bin")
+    declare(f'{ORDERS}[snapshots.prefixed]\nsource = "csv:data.bin"\n')
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    for config in (tmp_path / "icecrown.toml", Path("..") / "icecrown.toml"):
+        for name in ("orders", "prefixed"):
+            command = "accept" if (tmp_path / f".icecrown/snapshots/{name}.json").exists() else None
+            assert run(command or "freeze", name, "--config", str(config))[0] == 0
+            assert run("verify", name, "--config", str(config))[0] == 0
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_a_database(run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("sqlalchemy")
+    path = tmp_path / "shop.db"
+    with closing(sqlite3.connect(path)) as connection:
+        connection.executescript("CREATE TABLE sales (id INTEGER); INSERT INTO sales VALUES (1);")
+    write("SELECT id FROM sales ORDER BY id", "sales.sql")
+    declare(
+        '[snapshots.table]\nsource = "sql:sales"\nurl_env = "SHOP_URL"\n'
+        '[snapshots.query]\nsource = "sales.sql"\nurl_env = "SHOP_URL"\nrow_order = true\n'
+    )
+    code, _, err = run("freeze", "table")
+    assert code == 2
+    assert "SHOP_URL is not set" in err
+    monkeypatch.setenv("SHOP_URL", f"sqlite:///{path}")
+    for name in ("table", "query"):
+        assert run("freeze", name)[0] == 0
+        assert run("verify", name) == (0, f"{name}: match. 1 row.\n", "")
+    monkeypatch.setenv("SHOP_URL", f"sqlite:///{tmp_path / SECRET / 'gone.db'}")
+    code, out, err = run("verify", "table")
+    assert (code, out) == (4, "")
+    assert SECRET not in err
+
+
+# --- Errors and exit codes ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        [],
+        ["thaw"],
+        ["verify"],
+        ["verify", "orders", "more"],
+        ["status", "orders"],
+        ["verify", "orders", "--conf", "icecrown.toml"],
+        ["verify", "orders", "--qui"],
+        ["--vers"],
+    ],
+)
+def test_a_usage_error(run: Any, arguments: Sequence[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FORCE_COLOR", "1")  # argparse follows it from Python 3.14 on
+    code, out, err = run(*arguments)
+    assert (code, out) == (2, "")
+    assert err.startswith("usage: icecrown")
+    assert "error: " in err
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--url", URL, "verify", "orders"],
+        ["verify", "--url", URL, "orders"],
+        ["verify", "orders", f"--url={URL}"],
+        ["verify", URL],
+        ["verify", URL.replace(SECRET, f"a b@{SECRET}")],
+        ["verify", "orders", "--config", URL],
+        ["status", f"--config={URL}"],
+        ["status", "--config", f"{URL}/{'x' * 300}"],  # the system refuses so long a name
+    ],
+)
+def test_a_url_in_the_arguments_is_not_shown(run: Any, arguments: Sequence[str]) -> None:
+    code, out, err = run(*arguments)
+    assert (code, out) == (2, "")
+    assert SECRET not in err
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'[snapshots."{URL}"]\nsource = "orders.csv"\n',
+        f'"{URL}" = 1\n',
+        f'{ORDERS}"{URL}" = 1\n',
+        f'{ORDERS}schema = {{ "{URL}" = "int" }}\n',
+        f'{ORDERS}schema = {{ id = "{URL}" }}\n',
+    ],
+)
+def test_a_url_in_the_file_is_not_shown(run: Any, text: str) -> None:
+    declare(text)
+    code, out, err = run("status")
+    assert (code, out) == (2, "")
+    assert err.startswith("icecrown: error: icecrown.toml: ")
+    assert "(a URL, not shown)" in err
+    assert SECRET not in err
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        (
+            r"There is no file postgresql:\user:x@host\shop, so",
+            "There is no file (a URL, not shown) so",
+        ),
+        (r"C:\data\icecrown.toml: Correct it", r"C:\data\icecrown.toml: Correct it"),
+        ("C:/data/icecrown.toml: Correct it", "C:/data/icecrown.toml: Correct it"),
+        ("a:b, c: /d and me@host", "a:b, c: /d and me@host"),
+    ],
+)
+def test_what_counts_as_a_url(text: str, shown: str) -> None:
+    assert _messages.without_urls(text) == shown
+
+
+def test_a_long_text_is_searched_for_a_url_in_one_pass() -> None:
+    text = "x" * 1_000_000  # a search from every character would take minutes
+    assert _messages.without_urls(text) == text
+
+
+def test_an_unknown_name(run: Any) -> None:
+    declare("".join(f'[snapshots.s{number}]\nsource = "a.csv"\n' for number in range(12)))
+    code, out, err = run("verify", "x\n\x1b[2K")
+    assert (code, out) == (2, "")
+    assert err.count("\n") == 1
+    assert r'There is no snapshot "x\n\x1b[2K"' in err
+    assert err.endswith("are: s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, and 2 more.\n")
+
+
+def test_a_missing_or_invalid_configuration_file(run: Any) -> None:
+    for command in (["status"], ["verify", "orders"]):
+        assert run(*command, "--config", "gone.toml")[0] == 2
+    declare("nonsense")
+    assert run("status")[0] == 2
+
+
+@pytest.mark.parametrize("command", ["verify", "accept"])
+def test_a_missing_baseline(run: Any, command: str) -> None:
+    code, out, err = run(command, "orders")
+    assert (code, out) == (3, "")
+    assert err.startswith('icecrown: error: No baseline for snapshot "orders"')
+    assert err.endswith("Run: icecrown freeze orders\n")
+    assert not Path(".icecrown").exists()
+
+
+def test_a_source_that_cannot_be_read_or_fingerprinted(run: Any) -> None:
+    Path("orders.csv").unlink()
+    code, out, err = run("freeze", "orders")
+    assert (code, out) == (4, "")
+    assert "There is no file orders.csv" in err
+    pq.write_table(pa.table({"x": [[1]]}), "orders.parquet")
+    declare('[snapshots.orders]\nsource = "orders.parquet"\n')
+    assert run("freeze", "orders")[0] == 4
+
+
+def test_every_error_of_the_library_has_its_code() -> None:
+    others = {"BaselineNotFoundError": 3, "SourceError": 4, "UnsupportedDataError": 4}
+    for name, kind in vars(_errors).items():
+        if isinstance(kind, type):
+            assert _command.explain(kind("why")) == (others.get(name, 2), "why")
+
+
+def test_a_store_that_cannot_be_written(run: Any) -> None:
+    write("a file where the folder belongs", ".icecrown")
+    code, out, err = run("freeze", "orders")
+    assert (code, out) == (2, "")
+    assert err.startswith("icecrown: error: .icecrown")
+    assert "The system refused to read or write a file (" in err
+
+
+def test_an_error_of_the_system_without_a_path_or_a_text() -> None:
+    code, message = _command.explain(OSError("only a text"))
+    assert code == 2
+    assert message.startswith("The system refused to read or write a file (OSError).")
+    _, message = _command.explain(OSError(13, "why", "postgresql:/u:secret@h/.icecrown"))
+    assert "secret" not in message
+
+
+def test_an_unexpected_error_shows_its_class_alone(
+    run: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_command, "load_config", raising(KeyError(SECRET)))
+    code, out, err = run("status", "--quiet")
+    assert (code, out) == (5, "")
+    assert err.startswith("icecrown: error: Unexpected internal error (KeyError). ")
+    assert err.endswith("https://github.com/Deluha/icecrown/issues\n")
+    assert SECRET not in err
+
+
+def test_an_interruption(run: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_command, "load_config", raising(KeyboardInterrupt()))
+    assert run("status") == (130, "", "")
+
+
+def test_the_user_guide_lists_every_exit_code() -> None:
+    section = GUIDE.read_text("utf-8").partition("### Exit codes")[2].partition("\n### ")[0]
+    assert re.findall(r"^\| (\d+) \|", section, re.MULTILINE) == [
+        str(int(code)) for code in _command.ExitCode
+    ]
+
+
+# --- Output -------------------------------------------------------------------------------------
+
+
+def test_the_report_is_bounded(run: Any) -> None:
+    names = [f"c{number}" for number in range(11)]
+    schema = ", ".join(f'{name} = "int64"' for name in names)
+    declare(f"{ORDERS}schema = {{ {schema} }}\n")
+    write(",".join(names) + "\n" + ",".join("1" * 11) + "\n")
+    assert run("freeze", "orders")[0] == 0
+    write(",".join(names) + "\n" + ",".join("x" * 11) + "\n")
+    code, out, _ = run("verify", "orders")
+    lines = out.splitlines()
+    assert code == 1
+    assert lines[1] == "  unfit: c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, and 1 more"
+    assert len(lines) == 13
+    assert all(line.startswith("  note: ") for line in lines[2:12])
+    assert lines[12] == "  note: and 1 more"
+
+
+class Terminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+def test_a_terminal_shows_the_banner(monkeypatch: pytest.MonkeyPatch) -> None:
+    def shown(*arguments: str) -> str:
+        monkeypatch.setattr(sys, "stdout", Terminal())
+        assert main(arguments) == 0
+        assert isinstance(sys.stdout, Terminal)
+        return sys.stdout.getvalue()
+
+    banner = f"Project Icecrown {icecrown.__version__} - Gunship Battle\n"
+    assert shown("status") == f"{banner}orders: no baseline\n"
+    assert shown("status", "--quiet") == ""
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert shown("status") == "orders: no baseline\n"
+
+
+def test_a_name_that_the_encoding_of_the_output_lacks(monkeypatch: pytest.MonkeyPatch) -> None:
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252", newline=""))
+    _messages.say("größe, 数量\n")
+    assert raw.getvalue().decode("cp1252") == "größe, \\u6570\\u91cf\\n\n"
+
+
+def test_closed_streams(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    assert main(["status"]) == 0
+    assert main(["verify", "orders"]) == 3
+    with pytest.raises(SystemExit, match="0"):
+        main(["--version"])
+
+
+# --- The process --------------------------------------------------------------------------------
+
+SCRIPT = [str(Path(sysconfig.get_path("scripts")) / "icecrown")]
+MODULE = [sys.executable, "-m", "icecrown"]
+FULL = Path("/dev/full")
+needs_full = pytest.mark.skipif(not FULL.exists(), reason="only Linux has this device")
+
+
+def start(*arguments: str, unbuffered: bool = False, **streams: Any) -> Any:
+    """Run the command in a process that buffers its output, whatever this one was told."""
+    environment = {name: text for name, text in os.environ.items() if name != "PYTHONUNBUFFERED"}
+    if unbuffered:
+        environment["PYTHONUNBUFFERED"] = "1"
+    return subprocess.run([*MODULE, *arguments], env=environment, check=False, **streams)
+
+
+@pytest.mark.parametrize("command", [SCRIPT, MODULE])
+def test_the_installed_command(command: list[str]) -> None:
+    def call(*arguments: str) -> tuple[int, str, str]:
+        done = subprocess.run(
+            [*command, *arguments], capture_output=True, encoding="utf-8", check=False
+        )
+        return done.returncode, done.stdout, done.stderr
+
+    assert call("--version") == (0, f"icecrown {icecrown.__version__}\n", "")
+    assert call("verify", "orders")[0] == 3
+    assert call("freeze", "orders", "-q") == (0, "", "")
+    write("id\n1\n")
+    code, out, err = call("verify", "orders")
+    assert (code, err) == (1, "")
+    assert out.startswith("orders: drift. 1 row, 2 in the baseline.\n")
+    assert "\x1b" not in out
+    code, out, err = call()
+    assert (code, out) == (2, "")
+    assert "Traceback" not in err
+
+
+@pytest.mark.parametrize(
+    ("arguments", "code"), [(["verify", "orders"], 1), (["--version"], 0), (["--help"], 0)]
+)
+def test_a_closed_pipe_leaves_the_exit_code(run: Any, arguments: list[str], code: int) -> None:
+    assert run("freeze", "orders")[0] == 0
+    write("id\n1\n")
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        done = start(*arguments, stdout=writer, stderr=subprocess.PIPE)
+    finally:
+        os.close(writer)
+    assert (done.returncode, done.stderr) == (code, b"")
+
+
+@pytest.mark.parametrize(
+    ("arguments", "code"),
+    [
+        (["thaw"], 2),
+        (["verify", "unknown"], 2),
+        (["verify", "orders"], 3),
+        (["freeze", "gone"], 4),
+    ],
+)
+def test_errors_that_nobody_reads_leave_the_exit_code(arguments: list[str], code: int) -> None:
+    declare(f'{ORDERS}[snapshots.gone]\nsource = "gone.csv"\n')
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        assert start(*arguments, stderr=writer).returncode == code
+    finally:
+        os.close(writer)
+    if FULL.exists():
+        with FULL.open("wb") as full:
+            assert start(*arguments, stderr=full).returncode == code
+
+
+@needs_full
+def test_no_stream_that_can_be_written() -> None:
+    with FULL.open("wb") as full:
+        assert start("--version", stdout=full, stderr=full).returncode == 2
+
+
+@needs_full
+@pytest.mark.parametrize("unbuffered", [False, True])
+@pytest.mark.parametrize("argument", ["status", "--version", "--help"])
+def test_an_output_that_cannot_be_written(argument: str, unbuffered: bool) -> None:
+    with FULL.open("wb") as full:
+        done = start(argument, unbuffered=unbuffered, stdout=full, stderr=subprocess.PIPE)
+    assert done.returncode == 2
+    assert done.stderr.startswith(b"icecrown: error: The system refused to read or write a file")
+    assert done.stderr.count(b"\n") == 1

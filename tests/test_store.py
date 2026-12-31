@@ -277,7 +277,12 @@ def test_only_a_snapshot_with_a_baseline_is_refused(store: Path) -> None:
     with pytest.raises(BaselineExistsError) as caught:
         refuse_existing(store, "orders")
     message = str(caught.value)
-    for part in ('"orders"', str(baseline_path(store, "orders")), "Delete the file", "another"):
+    for part in (
+        '"orders"',
+        str(baseline_path(store, "orders")),
+        "Replace it with accept",
+        "another",
+    ):
         assert part in message
 
 
