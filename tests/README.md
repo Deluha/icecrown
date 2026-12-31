@@ -90,11 +90,10 @@ pyarrow 26.0.1. One table takes 2.68 GB in memory:
 
 | Step | Peak RSS | Seconds |
 |---|---|---|
-| `diff` of the two files, with a key | 9.21 GB | 102 |
-| `freeze` with a frozen copy | 5.18 GB | 159 |
-| `diff` of the frozen copy with the second file | 8.91 GB | 102 |
-| `thaw` | 5.50 GB | 45 |
+| `diff` of the two files, with a key | 8.29 GB | 100 |
+| `freeze` with a frozen copy | 4.21 GB | 160 |
+| `diff` of the frozen copy with the second file | 8.36 GB | 100 |
+| `thaw` | 4.36 GB | 44 |
 
-Both diffs are over the target. In the first one pyarrow allocated at most 6.86 GB at once, of which the two
-tables are 5.36 GB; the rest of the RSS is memory that the process held beyond that, probably most of it freed
-memory that the allocator kept.
+Both diffs are over the target, by about 4 %. The two tables alone take 5.36 GB of it. Before the readers
+stopped pre-buffering the files, the first diff took 9.21 GB.

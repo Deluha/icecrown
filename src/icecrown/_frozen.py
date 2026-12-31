@@ -108,8 +108,9 @@ def read_copy(directory: Path, soul: Soul) -> Capture:
     try:
         with path.open("rb") as file:
             # Not pq.read_table, and no threads: both start thread pools of pyarrow that made the
-            # interpreter hang or abort at exit (seen on pyarrow 18.0.0 and 26.0.1).
-            table = pq.ParquetFile(file).read(use_threads=False)
+            # interpreter hang or abort at exit (seen on pyarrow 18.0.0 and 26.0.1). No pre-buffer,
+            # which would hold the raw bytes of the file beside the table that is read from them.
+            table = pq.ParquetFile(file, pre_buffer=False).read(use_threads=False)
     except FileNotFoundError as err:
         msg = f"{missing_copy(path, soul.name)} Freeze the snapshot again with a copy."
         raise FrozenCopyError(msg) from err

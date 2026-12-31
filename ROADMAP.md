@@ -688,6 +688,10 @@ these are open to the owner's review in the pull request. The proposed and revis
 
   Without a key: `diff: different. 3 rows appeared, 3 rows disappeared. 120 rows before, 120 rows after.`
   and a note that a key tells which rows changed.
+- **Memory (commit 6).** The target is missed by about 4 %: a diff of 5 million rows × 50 columns peaks at
+  8.3 to 8.4 GB. Both tables are held whole, which takes 5.4 GB. The figures are in
+  [tests/README.md](tests/README.md#memory). Open to the owner: accept this, or read the tables in parts
+  later.
 
 ### Phase 5 — Deathbringer Saurfang: the full gate
 

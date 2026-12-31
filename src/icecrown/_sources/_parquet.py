@@ -30,8 +30,8 @@ def read(target: Path, request: Request) -> pa.Table:  # noqa: ARG001  # the ada
     """
     try:
         with target.open("rb") as file:
-            # Not pq.read_table, and no threads, for the reason given in `icecrown._frozen`.
-            parquet = pq.ParquetFile(file)
+            # Not pq.read_table, no threads and no pre-buffer: `icecrown._frozen` says why.
+            parquet = pq.ParquetFile(file, pre_buffer=False)
             table = parquet.read(use_threads=False)
             legacy = [column.path for column in parquet.schema if column.physical_type == "INT96"]
             if legacy:
@@ -55,7 +55,7 @@ def read(target: Path, request: Request) -> pa.Table:  # noqa: ARG001  # the ada
 def _read_in_seconds(file: BinaryIO, paths: list[str]) -> pa.Table:
     """Return columns of INT96, a legacy type of timestamp, in a unit that holds every value."""
     file.seek(0)
-    parquet = pq.ParquetFile(file, coerce_int96_timestamp_unit="s")
+    parquet = pq.ParquetFile(file, coerce_int96_timestamp_unit="s", pre_buffer=False)
     return parquet.read(columns=paths, use_threads=False)
 
 
