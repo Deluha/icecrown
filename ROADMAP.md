@@ -124,7 +124,7 @@ Accepted as proposed (owner, 2026-11-25):
 | 0 — Light's Hammer: foundation and guidance | Merged | [#2](https://github.com/Deluha/icecrown/pull/2) |
 | 1 — Frostmourne: soul capture and the Frozen Throne | Merged | [#10](https://github.com/Deluha/icecrown/pull/10) |
 | 2 — Gunship Battle: sources, the command and the basic gate | Merged | [#14](https://github.com/Deluha/icecrown/pull/14) |
-| 3 — Lord Marrowgar: findings and schema diff | In review | [#15](https://github.com/Deluha/icecrown/pull/15) |
+| 3 — Lord Marrowgar: findings and schema diff | Merged | [#15](https://github.com/Deluha/icecrown/pull/15) |
 | 4 — Blood Prince Council: row and value diff | Not started | |
 | 5 — Deathbringer Saurfang: the full gate | Not started | |
 | 6 — Lady Deathwhisper: reports | Not started | |
@@ -619,6 +619,75 @@ Decided (owner, 2026-12-31):
   directory="history/2026-11")`. It warns that a folder that already exists gets no `.gitignore`, so that
   `git add` stages cell values, and advises `frozen/` in `history/.gitignore`. It says that Icecrown
   records no time, and that two simultaneous freezes of one new name can both succeed.
+
+Decided (delegated, 2026-12-31): the owner delegated the open sign-offs to the session that does the work;
+these are open to the owner's review in the pull request. The proposed and revised defaults above are kept.
+
+- **Declaring keys and tolerances.** In `icecrown.toml`, per snapshot:
+
+  ```toml
+  key = ["order_id"]
+  tolerances = { amount = { absolute = 0.01 }, rate = { relative = 1e-6 } }
+  ```
+
+  A baseline records neither, so the store format does not change, and editing them needs no `accept`.
+  Tolerances without a key are an error, because without a key no two values belong together.
+- **Tolerances.** `Tolerance(absolute=0, relative=0)`, both finite and not negative, for integer, float,
+  decimal and timestamp columns. For a timestamp `absolute` is in seconds and `relative` is refused. A
+  tolerance on another type, on a key column or on a column that neither side has is an error. Integers,
+  decimals and timestamps are compared exactly; floats in float64, so a difference that lies exactly on the
+  limit may go either way. Null, NaN and the infinities never pass by tolerance.
+- **The API.**
+
+  ```python
+  diff(
+      before: Soul | pyarrow.Table | pandas.DataFrame | str | os.PathLike[str],
+      after: pyarrow.Table | pandas.DataFrame | str | os.PathLike[str],
+      *,
+      key: str | Sequence[str] | None = None,
+      tolerances: Mapping[str, Tolerance] | None = None,
+      schema: pyarrow.Schema | None = None,
+      rounding: Mapping[str, int] | None = None,
+      nan_is_null: bool | None = None,
+      index: bool | None = None,
+      url_env: str | None = None,
+      directory: str | os.PathLike[str] = ".icecrown",
+  ) -> TableDiff
+  ```
+
+  A `Soul` stands for its frozen copy in `directory`; it records `schema`, `rounding` and `nan_is_null`, so
+  giving one of them as well is an error. `TableDiff` holds the findings, the counts of rows, the keys of
+  the rows added, removed and changed, and one `ColumnChange` per changed column with its largest `Move`s.
+  It is true when no row differs and no finding is breaking. Its `repr` and its text hold no key and no
+  cell value, so that a failed assertion does not write data into a CI log.
+- **Keys.** A null key or a duplicate key is an error that gives the count, never the value. A key column
+  that one side lacks, or whose type changed, is a breaking finding: the rows are then not compared.
+- **Matching.** Rows are matched by looking up the hash of the key, then compared by the hash of the row,
+  instead of through an Arrow join: same result, less memory, and no thread pool. Only changed rows are
+  materialised, as commit 1 asks.
+- **The command.** `--schema` becomes optional and keeps its meaning, the schema alone.
+
+  ```text
+  icecrown diff NAME [--schema] [--strict] [--config PATH]
+  icecrown diff BEFORE AFTER [--schema] [--strict] [--key COLUMN]...
+                [--absolute-tolerance COLUMN=NUMBER]... [--relative-tolerance COLUMN=NUMBER]...
+                [--rounding COLUMN=PLACES]... [--nan-is-value]
+  ```
+
+  The flags of the second line on are refused with `NAME`, whose options `icecrown.toml` declares, and with
+  `--schema`. Exit codes stay: 0 without a difference, 1 with one, 2 for a usage error, which includes a
+  snapshot without a frozen copy.
+- **Sample output.** The size of the largest move is shown; it is derived from the values, and the guide
+  says so. No key and no cell value is shown: `--show-values` stays in Phase 6.
+
+  ```text
+  diff: different. 1 row added, 1 row removed, 2 rows changed. 120 rows before, 120 rows after.
+    changed amount: 2 rows, largest move 4.5
+    changed status: 1 row
+  ```
+
+  Without a key: `diff: different. 3 rows appeared, 3 rows disappeared. 120 rows before, 120 rows after.`
+  and a note that a key tells which rows changed.
 
 ### Phase 5 — Deathbringer Saurfang: the full gate
 
