@@ -263,7 +263,7 @@ in a query file, for example to text. Three things can surprise:
 ### The configuration file
 
 `icecrown.toml` declares each snapshot once, for the [`icecrown` command](#the-command). The Python functions
-`freeze`, `verify` and `accept` do not read the file.
+`freeze`, `verify` and `accept` do not read the file. It is UTF-8, with or without a byte-order mark.
 
 ```toml
 [snapshots.orders]

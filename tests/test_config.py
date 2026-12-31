@@ -82,6 +82,10 @@ def test_the_sample_of_the_user_guide_declares_what_it_says(tmp_path: Path) -> N
     )
 
 
+def test_a_byte_order_mark_is_skipped(tmp_path: Path) -> None:
+    assert load(tmp_path, b"\xef\xbb\xbf" + SQL.encode()) == load(tmp_path, SQL)
+
+
 def options_of(snapshot: Snapshot) -> dict[str, Any]:
     """Return the capture options that `freeze` and `verify` both take."""
     names = ("schema", "rounding", "row_order", "column_order", "nan_is_null")
