@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import re
+import subprocess
+import sys
 from decimal import Decimal
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any, NoReturn
@@ -14,10 +16,16 @@ import pytest
 from hypothesis import given
 
 import reference
-from icecrown._errors import FrozenCopyError, SnapshotNameError
+from icecrown import accept, freeze, thaw, verify
+from icecrown._errors import (
+    BaselineFormatError,
+    BaselineNotFoundError,
+    FrozenCopyError,
+    SnapshotNameError,
+)
 from icecrown._frozen import delete_copy, read_copy, write_copy
 from icecrown._soul import Capture, CaptureOptions, capture
-from icecrown._store import frozen_path
+from icecrown._store import baseline_path, frozen_path
 from icecrown._types import LogicalType, logical_type
 from strategies import samples
 from test_store import tree
@@ -63,6 +71,13 @@ def stored(store: Path) -> pa.Table:
         return pq.ParquetFile(file).read(use_threads=False)
 
 
+def rewrite(store: Path, change: Callable[[pa.Table], pa.Table]) -> None:
+    """Change the table in the file of the copy, without a look at the baseline."""
+    changed = change(stored(store))
+    with frozen_path(store, "orders").open("wb") as file:
+        pq.write_table(changed, file)
+
+
 def round_trip(store: Path, table: pa.Table, options: CaptureOptions | None = None) -> pa.Table:
     """Write a copy and return what is read back, once its content is known to be the same."""
     captured = take(table, options)
@@ -95,15 +110,14 @@ STORED_AS = {
 }
 
 
-@pytest.mark.parametrize(
-    ("logical", "arrow"),
-    [
-        *TYPE_PAIRS,
-        *((LogicalType.DECIMAL, arrow) for arrow in NARROW_DECIMALS),
-        (LogicalType.TIMESTAMP_AWARE, pa.timestamp("us", "+05:30")),
-    ],
-    ids=str,
-)
+STORABLE = [
+    *TYPE_PAIRS,
+    *((LogicalType.DECIMAL, arrow) for arrow in NARROW_DECIMALS),
+    (LogicalType.TIMESTAMP_AWARE, pa.timestamp("us", "+05:30")),
+]
+
+
+@pytest.mark.parametrize(("logical", "arrow"), STORABLE, ids=str)
 def test_every_type_is_stored_as_published(
     store: Path, logical: LogicalType, arrow: pa.DataType
 ) -> None:
@@ -459,13 +473,172 @@ def test_a_copy_that_is_not_that_of_the_baseline_is_refused(
 ) -> None:
     captured = take(ORDERS, CaptureOptions(schema={"id": pa.int8()}))
     write_copy(store, captured)
-    changed = change(stored(store))
-    with frozen_path(store, "orders").open("wb") as file:
-        pq.write_table(changed, file)
+    rewrite(store, change)
     message = refused(store, captured)
     assert problem in message
     assert "branch switch" in message
     assert "98765" not in message
+
+
+# --- Thawing ------------------------------------------------------------------------------------
+
+
+def contents(store: Path) -> dict[str, tuple[bytes, int]]:
+    """Return the bytes and the time of change of each file of the store folder."""
+    return {
+        path.relative_to(store).as_posix(): (path.read_bytes(), path.stat().st_mtime_ns)
+        for path in store.rglob("*")
+        if path.is_file()
+    }
+
+
+@pytest.mark.parametrize(("logical", "arrow"), STORABLE, ids=str)
+def test_every_type_thaws(store: Path, logical: LogicalType, arrow: pa.DataType) -> None:
+    table = pa.table({"a": sample(logical, arrow)})
+    freeze(table, "orders", frozen_copy=True, directory=store)
+    before = contents(store)
+    thawed = thaw("orders", directory=store)
+    # The stored type, and in it the values that pyarrow itself reads from the file.
+    assert thawed.equals(stored(store).drop_columns([ROW_HASH]))
+    assert logical_type("a", thawed.schema.types[0]) is logical
+    assert verify(thawed, "orders", directory=store)
+    assert contents(store) == before
+
+
+@pytest.mark.parametrize(
+    "table",
+    [ORDERS, ORDERS[:0], ORDERS.select([]), pa.table({})],
+    ids=["repeated-row", "no-rows", "no-columns", "nothing"],
+)
+def test_a_thawed_table_is_the_one_that_was_frozen(store: Path, table: pa.Table) -> None:
+    soul = freeze(table, "orders", frozen_copy=True, directory=str(store))
+    thawed = thaw("orders", directory=str(store))
+    assert thawed.column_names == table.column_names
+    assert thawed.num_rows == table.num_rows
+    # As text, because a NaN is not equal to itself.
+    assert str(thawed.to_pydict()) == str(table.to_pydict())
+    assert verify(thawed, "orders", directory=store)
+    again = accept(thawed, "orders", directory=store)
+    assert again.content_fingerprint == soul.content_fingerprint
+
+
+def test_thawing_uses_the_options_of_the_baseline(store: Path) -> None:
+    schema = pa.schema({"id": pa.int8()})
+    table = ORDERS.append_column("rate", pa.array([0.123, 1.0, 2.0, 3.0]))
+    options: dict[str, Any] = {"row_order": True, "rounding": {"rate": 1}}
+    freeze(table, "orders", schema=schema, **options, frozen_copy=True, directory=store)
+    thawed = thaw("orders", directory=store)
+    assert thawed.schema.field("id").type == pa.int8()
+    # From before rounding.
+    assert thawed["rate"].to_pylist() == [0.123, 1.0, 2.0, 3.0]
+    assert verify(thawed, "orders", directory=store)
+
+
+def test_the_store_folder_is_the_default(store: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(store.parent)
+    freeze(ORDERS, "orders", frozen_copy=True)
+    assert thaw("orders").column_names == ORDERS.column_names
+
+
+def test_what_a_thawed_table_has_lost(store: Path) -> None:
+    field = pa.field("id", pa.int64(), nullable=False, metadata={"comment": "a"})
+    table = pa.table([pa.array([1])], schema=pa.schema([field], metadata={"comment": "b"}))
+    freeze(table, "orders", frozen_copy=True, directory=store)
+    schema = thaw("orders", directory=store).schema
+    assert schema.metadata is None
+    assert schema.field("id").metadata is None
+    assert schema.field("id").nullable
+
+
+def test_what_the_check_of_a_copy_cannot_notice(store: Path) -> None:
+    freeze(ORDERS, "orders", rounding={"price": 1}, frozen_copy=True, directory=store)
+    rewrite(store, replaced("price", [[1.2, None, NAN, 2.7]]))
+    assert str(thaw("orders", directory=store)["price"].to_pylist()) == "[1.2, None, nan, 2.7]"
+    rewrite(store, replaced("price", [[1.3, None, NAN, 2.7]]))
+    with pytest.raises(FrozenCopyError, match=CONTENT):
+        thaw("orders", directory=store)
+    accept(ORDERS, "orders", nan_is_null=False, directory=store)
+    rewrite(store, replaced("price", [[1.234, None, None, 2.675]]))
+    with pytest.raises(FrozenCopyError, match=CONTENT):
+        thaw("orders", directory=store)
+
+
+@pytest.mark.parametrize("name", ["Orders", "", "con", 1])
+def test_thawing_checks_the_name(store: Path, name: Any) -> None:
+    with pytest.raises(SnapshotNameError):
+        thaw(name, directory=store)
+    assert not store.exists()
+
+
+def test_thawing_needs_a_baseline(store: Path) -> None:
+    with pytest.raises(BaselineNotFoundError, match="there is no file"):
+        thaw("orders", directory=store)
+    assert not store.exists()
+    # Not even a copy that is there is returned without one.
+    write_copy(store, take(ORDERS))
+    with pytest.raises(BaselineNotFoundError, match="there is no file"):
+        thaw("orders", directory=store)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [("{", "["), ('"store_format": 1', '"store_format": 99'), ('"rounding": {}', '"rounding": 1')],
+    ids=["not-json", "version", "option"],
+)
+def test_thawing_needs_a_baseline_that_can_be_read(store: Path, old: str, new: str) -> None:
+    freeze(ORDERS, "orders", frozen_copy=True, directory=store)
+    path = baseline_path(store, "orders")
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+    with pytest.raises(BaselineFormatError):
+        thaw("orders", directory=store)
+
+
+def test_thawing_needs_the_copy_of_the_baseline(store: Path) -> None:
+    def refusal() -> str:
+        before = contents(store)
+        with pytest.raises(FrozenCopyError) as caught:
+            thaw("orders", directory=store)
+        assert contents(store) == before
+        return str(caught.value)
+
+    freeze(ORDERS, "orders", directory=store)
+    assert 'No frozen copy for snapshot "orders": there is no file' in refusal()
+    path = frozen_path(store, "orders")
+    path.parent.mkdir()
+    path.write_bytes(b"id,price\n1,1.234\n")
+    assert "cannot be read as a Parquet file" in refusal()
+    # The copy of another table, as a branch switch leaves it.
+    write_copy(store, take(ORDERS[:3]))
+    assert CONTENT in refusal()
+    write_copy(store, take(ORDERS))
+    rewrite(store, rehashed(lambda hashes: hashes.take([1, 0, 2, 3])))
+    assert HASHES in refusal()
+
+
+WITHOUT_PANDAS = """
+import sys
+
+
+class NoPandas:
+    def find_spec(self, name, path=None, target=None):
+        if name == "pandas":
+            raise ModuleNotFoundError(name)
+
+
+# pyarrow itself imports pandas where it is installed, so it has to look as if it were not.
+sys.meta_path.insert(0, NoPandas())
+import icecrown
+
+assert icecrown.thaw("orders", directory=sys.argv[1]).num_rows == 4
+assert "pandas" not in sys.modules
+"""
+
+
+def test_thawing_needs_no_pandas(store: Path) -> None:
+    freeze(ORDERS, "orders", frozen_copy=True, directory=store)
+    subprocess.run([sys.executable, "-c", WITHOUT_PANDAS, str(store)], check=True)
 
 
 # --- Replacing and deleting ---------------------------------------------------------------------

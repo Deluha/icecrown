@@ -20,6 +20,7 @@ from icecrown._errors import (
     UnsupportedDataError,
 )
 from icecrown._findings import Finding, FindingKind, Severity
+from icecrown._frozen import thaw
 from icecrown._gate import VerifyResult, accept, freeze, verify
 from icecrown._row_diff import TableDiff, diff
 from icecrown._schema_diff import SchemaDiff, diff_schema
@@ -58,5 +59,6 @@ __all__ = [
     "diff",
     "diff_schema",
     "freeze",
+    "thaw",
     "verify",
 ]

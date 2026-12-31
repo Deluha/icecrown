@@ -50,6 +50,8 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   relative, says how far the values of an integer, float, decimal or timestamp column may move. The command
   does the same with [`icecrown diff`](docs/user-guide.md#diff-from-the-command-line), which no longer needs
   `--schema`: for a snapshot by the new keys `key` and `tolerances` of `icecrown.toml`, and for two references
-  by flags such as `--key`. Rows that differ exit with 1.
+  by flags such as `--key`. Rows that differ exit with 1. `thaw`
+  [returns the table of a frozen copy](docs/user-guide.md#read-a-frozen-copy), and the user guide shows how
+  to [keep one state per period](docs/user-guide.md#keeping-one-state-per-period).
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main

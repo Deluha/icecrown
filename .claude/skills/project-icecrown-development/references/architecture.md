@@ -19,7 +19,7 @@ points. Planned modules carry the phase that adds them.
 | `_fingerprint.py` | Frostmourne | Row hashes, content and schema fingerprints | 1 |
 | `_soul.py` | Frostmourne | The `Soul` baseline object and its stable JSON form | 1 |
 | `_store.py` | Frozen Throne | `.icecrown/` layout, snapshot names, atomic writes | 1 |
-| `_frozen.py` | Frozen Throne | Optional frozen copies (Parquet) | 1 |
+| `_frozen.py` | Frozen Throne, Valithria Dreamwalker | Optional frozen copies (Parquet); `thaw` | 1, 4 |
 | `_sources/` | Gunship Battle | The source registry and one module per adapter | 1, 2 |
 | `_config.py` | Gunship Battle | `icecrown.toml` | 2 |
 | `__main__.py` | Gunship Battle | The `icecrown` command (entry point, flow only) | 2 |

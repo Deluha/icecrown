@@ -88,7 +88,7 @@ that line yourself.
 | `nan_is_null` | `True` | Whether a NaN is a missing value |
 | `index` | `None` | Whether the [index of a DataFrame](#dataframes) is data |
 | `column_fingerprints` | `True` | Whether to record a fingerprint of each column, which names the columns that changed |
-| `frozen_copy` | `False` | Whether to keep the values too, in `.icecrown/frozen/`, which [`.gitignore`](#what-to-commit) keeps out of version control; it [holds your data](#what-the-store-reveals) |
+| `frozen_copy` | `False` | Whether to keep the values too, in `.icecrown/frozen/`, which [`.gitignore`](#what-to-commit) keeps out of version control; it [holds your data](#what-the-store-reveals), and [`thaw`](#read-a-frozen-copy) reads it |
 | `url_env` | `None` | For a reference to a [database](#databases): the name of the environment variable that holds the URL, never the URL itself. `None` means `ICECROWN_DB_URL` |
 | `directory` | `".icecrown"` | The store folder |
 
@@ -336,6 +336,65 @@ diff: equal. 120 rows.
   exactly on the limit may go either way: between 1.1 and 1.2 it is a little less than 0.1.
 - **With `rounding`**, two values are equal when they round to the same number, or when the unrounded values
   are within the tolerance.
+
+### Read a frozen copy
+
+`thaw` returns the table of a [frozen copy](#options), for a snapshot that was frozen with
+`frozen_copy=True`:
+
+```python
+orders = icecrown.thaw("orders")
+```
+
+The result is a `pyarrow.Table` with the values from before rounding, and nothing is written. The copy is
+checked against the baseline each time, and a copy that is missing, damaged or of another baseline raises a
+`FrozenCopyError`. The check compares fingerprints, so it cannot notice what a fingerprint leaves out: a
+change that the declared `rounding` hides, or a NaN in the place of a null while `nan_is_null` is on.
+
+A copy does not keep that a column is NOT NULL, or the metadata of the columns and the table. Some types
+come back as [another one](reference/store-format.md#frozen-copy) with the same values, such as a
+dictionary as its values. The thawed table therefore still matches its baseline in `verify`.
+
+### Keeping one state per period
+
+A store folder holds one state of each snapshot. To keep the state of each month, give each month a store
+folder of its own, with a frozen copy:
+
+```python
+icecrown.freeze(november, "orders", frozen_copy=True, directory="history/2026-11")
+icecrown.freeze(december, "orders", frozen_copy=True, directory="history/2026-12")
+```
+
+`thaw` reads one of them, and [`diff`](#compare-rows) compares two:
+
+```python
+before = icecrown.thaw("orders", directory="history/2026-11")
+after = icecrown.thaw("orders", directory="history/2026-12")
+print(icecrown.diff(before, after, key="order_id"))
+```
+
+```text
+diff: different. 1 row added, 1 row changed. 3 rows before, 4 rows after.
+  changed amount: 1 row, largest move 2.5
+```
+
+A thawed table brings no options along, so give `rounding` or `nan_is_null` to `diff` if the comparison needs
+them.
+
+```{warning}
+A frozen copy holds your data. Icecrown writes the `.gitignore` that keeps copies out of version control
+only when it creates the store folder itself. If `history/2026-11` already exists, it gets none, and
+`git add` stages the values. Put the line `frozen/` into `history/.gitignore` once, before the first
+freeze: it covers every period.
+```
+
+- **Icecrown records no time.** The name of the folder is the only thing that says which period a state
+  belongs to, and nothing checks it.
+- **A period is not overwritten by accident**, because `freeze` refuses a snapshot that has a baseline.
+  The check is made before the write, so two simultaneous freezes of one new name can both succeed, and
+  the last one stays. Let one job freeze a period.
+- **Each period is a full copy** of the table. Without `frozen_copy=True` a period is only a baseline, which
+  `verify` can compare with a table, but `thaw` and `diff` cannot read.
 
 ### Refused columns
 

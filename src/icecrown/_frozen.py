@@ -5,6 +5,7 @@ The file is the published one, `docs/reference/store-format.md`.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pyarrow as pa
@@ -12,11 +13,11 @@ import pyarrow.parquet as pq
 
 from icecrown._errors import DeclaredSchemaError, FrozenCopyError, UnsupportedDataError
 from icecrown._soul import capture
-from icecrown._store import atomic_write, frozen_path
+from icecrown._store import atomic_write, frozen_path, read_baseline
 from icecrown._types import convert
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    import os
 
     from icecrown._soul import Capture, Soul
 
@@ -29,6 +30,35 @@ _STORED_TYPES = {
     pa.date64(): pa.date32(),
     pa.time32("s"): pa.time64("us"),
 }
+
+
+def thaw(name: str, *, directory: str | os.PathLike[str] = ".icecrown") -> pa.Table:
+    """Thaw a snapshot: return the table that its frozen copy holds.
+
+    The copy is always checked against the baseline first. The check notices what a fingerprint
+    covers, so it cannot notice a change that the declared rounding hides, or a NaN in the place of
+    a null when `nan_is_null` is on.
+
+    The values are those from before rounding. A copy does not keep that a column is NOT NULL or
+    the metadata of the columns and the table, and it stores a few types as another one. Nothing is
+    written.
+
+    Args:
+        name: The name of the snapshot.
+        directory: The store folder.
+
+    Returns:
+        The table, with its columns and rows in the order in which they were frozen.
+
+    Raises:
+        SnapshotNameError: If the name is not one that the store format allows.
+        BaselineNotFoundError: If the snapshot has no baseline.
+        BaselineFormatError: If the baseline file cannot be read.
+        FrozenCopyError: If there is no copy, if it cannot be read, or if it is not the copy of
+            this baseline.
+    """
+    folder = Path(directory)
+    return read_copy(folder, read_baseline(folder, name)).values
 
 
 def write_copy(directory: Path, captured: Capture) -> None:

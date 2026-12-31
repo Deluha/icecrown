@@ -5,8 +5,8 @@ or pull request, and see which columns, rows and values changed.
 
 ```{note}
 Project Icecrown is in development, and nothing is released yet. `freeze`, `verify`, `accept` and
-`diff` are usable from Python and as the `icecrown` command: see the [user guide](user-guide.md). The
-plan is in the repository's `ROADMAP.md`.
+`diff` are usable from Python and as the `icecrown` command, and `thaw` from Python: see the
+[user guide](user-guide.md). The plan is in the repository's `ROADMAP.md`.
 ```
 
 The baseline is a small, hash-only text file committed next to the code, and the same logical data,

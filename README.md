@@ -4,8 +4,8 @@
 or pull request, and see which columns, rows and values changed.
 
 > **Status: in development.** Nothing is released yet. `freeze`, `verify`, `accept` and `diff` are usable
-> from Python and as the `icecrown` command. The scope, the build order and each phase's status are in
-> [`ROADMAP.md`](https://github.com/Deluha/icecrown/blob/main/ROADMAP.md).
+> from Python and as the `icecrown` command, and `thaw` from Python. The scope, the build order and each
+> phase's status are in [`ROADMAP.md`](https://github.com/Deluha/icecrown/blob/main/ROADMAP.md).
 
 ## What it does
 
@@ -21,6 +21,8 @@ snapshot tests. All of it exists today:
    tolerances. From Python it also gives the rows and the largest moves. `diff --schema` compares two
    schemas.
 4. **Accept** an intended change explicitly; the commit that changes the baseline file is the record.
+5. **Thaw** a frozen copy back into a table, for example to
+   [compare one month with another](https://github.com/Deluha/icecrown/blob/main/docs/user-guide.md#keeping-one-state-per-period).
 
 The baseline is a small, hash-only text file committed next to the code — no cell values — and the same
 logical data, with the same column names and logical types, gives the same fingerprint whether it arrives
