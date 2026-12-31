@@ -77,6 +77,10 @@ Every CPython version that is not end-of-life, from 3.11: today 3.11–3.15.
 | Pre-release dependencies (non-blocking) | 3.15 | `ubuntu-24.04` |
 | Next Python (`3.16-dev`, non-blocking; skipped with a notice until every locked dependency has a wheel for it) | 3.16 | `ubuntu-24.04` |
 
+The lowest-bound and pre-release jobs resolve their own `uv.lock`, then sync and run with `--frozen`:
+without it, uv resolves again with the default settings and the job tests other versions. The
+lowest-bound job fails if a runtime dependency is not installed at its lower bound.
+
 Runner labels are pinned, never `-latest`. A runner image retirement is a CI change (ask first).
 
 ## CI workflows
