@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from icecrown import __version__
 from icecrown._command import GATE, ExitCode, explain, run_gate, run_status
@@ -24,6 +24,11 @@ _HELP = {
 
 class _Parser(argparse.ArgumentParser):
     """A parser whose messages follow the rules of ours."""
+
+    def __init__(self, **options: Any) -> None:
+        super().__init__(**options)
+        # From Python 3.14 on, argparse adds colour, and `FORCE_COLOR` puts it into a log as well.
+        self.color = False
 
     def error(self, message: str) -> NoReturn:
         """Exit with a usage error that shows no URL and no control character."""

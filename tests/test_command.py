@@ -102,6 +102,17 @@ def test_a_file_without_snapshots(run: Any, text: str) -> None:
     assert err.endswith("The declared ones are: none.\n")
 
 
+@pytest.mark.parametrize("arguments", [["--help"], ["verify", "--help"]])
+def test_the_help_is_plain_text(
+    run: Any, arguments: Sequence[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    code, out, err = run(*arguments)
+    assert (code, err) == (0, "")
+    assert out.startswith("usage: icecrown")
+    assert "\x1b" not in out
+
+
 def test_the_version(run: Any) -> None:
     assert run("--version") == (0, f"icecrown {icecrown.__version__}\n", "")
 
@@ -227,7 +238,8 @@ def test_a_database(run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         ["--vers"],
     ],
 )
-def test_a_usage_error(run: Any, arguments: Sequence[str]) -> None:
+def test_a_usage_error(run: Any, arguments: Sequence[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FORCE_COLOR", "1")  # argparse follows it from Python 3.14 on
     code, out, err = run(*arguments)
     assert (code, out) == (2, "")
     assert err.startswith("usage: icecrown")
