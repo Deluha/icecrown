@@ -124,7 +124,7 @@ Accepted as proposed (owner, 2026-11-25):
 | 0 — Light's Hammer: foundation and guidance | Merged | [#2](https://github.com/Deluha/icecrown/pull/2) |
 | 1 — Frostmourne: soul capture and the Frozen Throne | Merged | [#10](https://github.com/Deluha/icecrown/pull/10) |
 | 2 — Gunship Battle: sources, the command and the basic gate | Merged | [#14](https://github.com/Deluha/icecrown/pull/14) |
-| 3 — Lord Marrowgar: findings and schema diff | Not started | |
+| 3 — Lord Marrowgar: findings and schema diff | In review | [#15](https://github.com/Deluha/icecrown/pull/15) |
 | 4 — Blood Prince Council: row and value diff | Not started | |
 | 5 — Deathbringer Saurfang: the full gate | Not started | |
 | 6 — Lady Deathwhisper: reports | Not started | |
@@ -552,7 +552,8 @@ Decided (delegated, 2026-12-31):
   derived from them. `verify` says nothing of a changed storage type or of nulls, which no fingerprint of
   the schema covers: `diff --schema` does.
 - **Console layout.** The outcome with a count of each severity, then one line for each kind of change with
-  at most ten columns, then at most ten notes; nothing marks a breaking change, and a warning is marked:
+  at most ten columns, then at most ten notes, those of breaking findings first; nothing marks a breaking
+  change, and a warning is marked:
 
   ```text
   schema: breaking. 2 breaking changes, 2 warnings, 1 note.
