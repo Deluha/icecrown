@@ -44,6 +44,9 @@ class FindingKind(StrEnum):
         SCALE: The column has another decimal scale.
         STORAGE: The column has the same logical type, and is stored as another Arrow type.
         NULLS: The column holds nulls on one side only.
+        UNCOMPARED: The rows were not compared, because the columns that this needs differ.
+        ROWS_REORDERED: The rows that both sides have are in another order.
+        UNKEYED: Rows differ, and without a key they are only counted.
     """
 
     CHANGED = "changed"
@@ -59,6 +62,9 @@ class FindingKind(StrEnum):
     SCALE = "scale"
     STORAGE = "storage"
     NULLS = "nulls"
+    UNCOMPARED = "uncompared"
+    ROWS_REORDERED = "rows_reordered"
+    UNKEYED = "unkeyed"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -103,6 +109,11 @@ _SENTENCES = {
     FindingKind.TIME_ZONE: "{0.column} time zone was {0.before}, now {0.after}",
     FindingKind.SCALE: "{0.column} decimal scale was {0.before}, now {0.after}",
     FindingKind.STORAGE: "{0.column} storage was {0.before}, now {0.after}",
+    FindingKind.UNCOMPARED: (
+        "the rows were not compared, because no column is on both sides with the same type"
+    ),
+    FindingKind.ROWS_REORDERED: "the rows are in another order",
+    FindingKind.UNKEYED: "without a key, rows are only counted; a key tells which rows changed",
 }
 
 

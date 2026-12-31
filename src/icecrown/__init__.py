@@ -1,7 +1,7 @@
 """Project Icecrown: snapshot testing for tabular data.
 
-Freeze a dataset's fingerprint, verify it on every run or pull request, and see which columns
-changed. Naming the rows and values that moved is planned.
+Freeze a dataset's fingerprint, verify it on every run or pull request, and see which columns and
+rows changed. Naming the values that moved is planned.
 """
 
 from importlib.metadata import version as _version
@@ -21,6 +21,7 @@ from icecrown._errors import (
 )
 from icecrown._findings import Finding, FindingKind, Severity
 from icecrown._gate import VerifyResult, accept, freeze, verify
+from icecrown._row_diff import TableDiff, diff
 from icecrown._schema_diff import SchemaDiff, diff_schema
 from icecrown._soul import CaptureOptions, Column, Soul
 
@@ -45,10 +46,12 @@ __all__ = [
     "SnapshotNameError",
     "Soul",
     "SourceError",
+    "TableDiff",
     "UnsupportedDataError",
     "VerifyResult",
     "__version__",
     "accept",
+    "diff",
     "diff_schema",
     "freeze",
     "verify",

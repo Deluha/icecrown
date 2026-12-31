@@ -67,7 +67,7 @@ def round_trip(store: Path, table: pa.Table, options: CaptureOptions | None = No
     """Write a copy and return what is read back, once its content is known to be the same."""
     captured = take(table, options)
     write_copy(store, captured)
-    values = read_copy(store, captured.soul)
+    values = read_copy(store, captured.soul).values
     again = take(values, options)
     assert values.column_names == table.column_names
     assert values.num_rows == table.num_rows
@@ -290,7 +290,7 @@ def test_no_metadata_is_stored(store: Path) -> None:
     assert table.schema.types == [pa.binary(16), pa.binary(32)]
     with frozen_path(store, "orders").open("rb") as file:
         assert list(pq.ParquetFile(file).metadata.metadata) == [b"ARROW:schema"]
-    assert read_copy(store, captured.soul).schema.types == [pa.binary(16)]
+    assert read_copy(store, captured.soul).values.schema.types == [pa.binary(16)]
 
 
 # --- Refusing to write --------------------------------------------------------------------------
@@ -475,7 +475,7 @@ def test_a_copy_is_replaced(store: Path) -> None:
     write_copy(store, take(ORDERS))
     other = take(ORDERS[:2])
     write_copy(store, other)
-    assert read_copy(store, other.soul).num_rows == 2
+    assert read_copy(store, other.soul).values.num_rows == 2
     assert tree(store) == [".gitignore", "frozen", "frozen/orders.parquet"]
 
 
@@ -493,7 +493,7 @@ def test_a_failed_write_keeps_the_earlier_copy(
         patch.setattr(pq, "write_table", fail)
         with pytest.raises(OSError, match="disk full"):
             write_copy(store, take(ORDERS[:2]))
-    assert read_copy(store, captured.soul).num_rows == 4
+    assert read_copy(store, captured.soul).values.num_rows == 4
     assert tree(store) == [".gitignore", "frozen", "frozen/orders.parquet"]
 
 
@@ -502,7 +502,7 @@ def test_a_refused_write_keeps_the_earlier_copy(store: Path) -> None:
     write_copy(store, captured)
     with pytest.raises(FrozenCopyError):
         write_copy(store, take(pa.table({ROW_HASH: [1]})))
-    assert read_copy(store, captured.soul).num_rows == 4
+    assert read_copy(store, captured.soul).values.num_rows == 4
 
 
 def test_only_the_named_copy_is_deleted(store: Path) -> None:

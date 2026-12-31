@@ -42,5 +42,9 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   storage type, time zone or decimal scale, or nulls on one side only, is a note. The command does the same
   with `icecrown diff --schema`, for a snapshot and its source or for two references; a breaking change
   exits with 1, and with `--strict` a warning does too.
+- Phase 4, Blood Prince Council: `diff` and its `TableDiff`
+  [compare the rows](docs/user-guide.md#compare-rows) of two tables or references, or of the frozen copy of
+  a soul and a table. With a key they tell which rows were added, removed and changed; without one they
+  count the rows that appeared and disappeared.
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main

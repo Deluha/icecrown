@@ -1,10 +1,10 @@
 # Project Icecrown
 
 **Snapshot testing for tabular data.** Freeze the output of a data pipeline, verify it on every run
-or pull request, and see which columns changed. Naming the rows and values that moved is planned.
+or pull request, and see which columns and rows changed. Naming the values that moved is planned.
 
 > **Status: in development.** Nothing is released yet. `freeze`, `verify`, `accept` and the
-> schema diff are usable from Python and as the `icecrown` command. The scope, the build order and each
+> schema diff are usable from Python and as the `icecrown` command, and the row diff from Python. The scope, the build order and each
 > phase's status are in [`ROADMAP.md`](https://github.com/Deluha/icecrown/blob/main/ROADMAP.md).
 
 ## What it does
@@ -17,7 +17,8 @@ snapshot tests. All of it exists today but a part of the third step:
    baseline.
 2. **Verify** on every run or pull request: recompute the fingerprint and compare.
 3. **Explain** a mismatch: `verify` names the columns that changed, and `diff --schema` compares two
-   schemas. A keyed row diff and a value diff within declared tolerances are planned.
+   schemas. From Python, `diff` tells which rows were added, removed or changed, by a key. A value diff
+   within declared tolerances is planned.
 4. **Accept** an intended change explicitly; the commit that changes the baseline file is the record.
 
 The baseline is a small, hash-only text file committed next to the code — no cell values — and the same

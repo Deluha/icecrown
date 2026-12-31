@@ -1,7 +1,7 @@
 # User guide
 
 ```{note}
-This guide grows with each phase of the roadmap. It will also cover reading a diff.
+This guide grows with each phase of the roadmap. It will also cover which values changed.
 ```
 
 ## Installation
@@ -173,6 +173,15 @@ A dash means that the comparison never reports the kind:
 | `storage` | – | `info` | The column is stored as another Arrow type; not said of a retyped or unfit column | The two Arrow types, such as `int32` and `int64` |
 | `nulls` | – | `info` | The column holds nulls on one side only | `none` and `some`, or the reverse |
 
+A [row diff](#compare-rows) reports the columns as a schema diff does, and three more kinds, each about
+the whole table:
+
+| Kind | Severity | Says |
+|---|---|---|
+| `uncompared` | `breaking` | The rows were not compared; `detail` names the key columns that are the reason, if any |
+| `rows_reordered` | `breaking` | The rows that both sides have are in another order; only beside a soul with `row_order` |
+| `unkeyed` | `info` | Rows differ, and only a key can tell which of them changed |
+
 ### Compare two schemas
 
 `diff_schema` compares the columns of two tables and ignores their values. It needs no baseline and writes
@@ -218,6 +227,62 @@ has as `baseline` and `actual`:
 `index` says whether the [index of a DataFrame](#dataframes) is data. When it is left out, the soul on the
 other side decides. `url_env` names the variable with the URL of a [database](#databases), and is refused
 when neither side is a reference.
+
+### Compare rows
+
+`diff` tells which rows of a table were added, removed and changed. A key says which rows belong
+together: a column, or a list of columns, whose values together identify a row.
+
+```python
+diff = icecrown.diff("exports/main.parquet", "exports/branch.parquet", key="order_id")
+print(diff)
+```
+
+```text
+diff: different. 1 row added, 1 row removed, 2 rows changed. 120 rows before, 120 rows after.
+  added (warning): channel
+```
+
+Without a key, rows are only counted, and a changed row counts once on each side:
+
+```text
+diff: different. 3 rows appeared, 3 rows disappeared. 120 rows before, 120 rows after.
+  added (warning): channel
+  note: without a key, rows are only counted; a key tells which rows changed
+```
+
+The columns that both sides have with the same logical type are compared, and the [findings](#findings)
+name the others. A `TableDiff` is true when no row differs and no finding is breaking:
+
+| Attribute | Holds |
+|---|---|
+| `findings` | How the columns differ, and what else is worth knowing |
+| `key` | The names of the key columns |
+| `rows_before`, `rows_after` | The number of rows of each side |
+| `rows_added`, `rows_removed`, `rows_changed` | How many rows differ, or `None` when that is unknown |
+| `added`, `removed`, `changed` | An Arrow table with the key columns of those rows, or `None` without a key |
+
+These three tables hold values of your data; the text and the `repr` of a `TableDiff` never do. A string or
+binary column in them has the large Arrow type, such as `large_string`.
+
+`rows_changed` is `None` without a key. When a key column is missing on one side, or has another type
+there, or when the two sides share no column, the rows are not compared: all three counts and all three
+tables are `None`, and the breaking finding `uncompared` says so. A key that is null in a row, or that two
+rows of a side share, raises an `OptionError` with the number of such rows.
+
+To compare with a baseline, freeze it with `frozen_copy=True`, because a baseline file holds no rows. Its
+`Soul` as the first side then stands for the [frozen copy](#options) in `directory`:
+
+```python
+result = icecrown.verify(today, "orders")
+if not result:
+    print(icecrown.diff(result.baseline, today, key="order_id"))
+```
+
+The table is captured with the options of the soul, so a change that rounding hides from `verify` is no
+difference here either. `schema`, `rounding` and `nan_is_null` are therefore refused beside a soul. For two
+tables or [references](#references) they apply to both sides, and a [CSV file](#csv-files) needs `schema` to
+be compared as anything but text. `index` and `url_env` work as for `diff_schema`.
 
 ### Refused columns
 

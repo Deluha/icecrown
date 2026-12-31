@@ -60,8 +60,10 @@ def write_copy(directory: Path, captured: Capture) -> None:
         pq.write_table(table, file)
 
 
-def read_copy(directory: Path, soul: Soul) -> pa.Table:
-    """Return the values of the frozen copy of a snapshot, without their row hashes.
+def read_copy(directory: Path, soul: Soul) -> Capture:
+    """Return the capture of the frozen copy of a snapshot, with the hash of each row.
+
+    Its values have the types that the copy stores, which its own soul names as their storage.
 
     Args:
         directory: The store folder.
@@ -112,7 +114,7 @@ def read_copy(directory: Path, soul: Soul) -> pa.Table:
         raise _mismatch(path, "its values have another content fingerprint")
     if not table.column(_ROW_HASH).equals(captured.row_hashes):
         raise _mismatch(path, "its row hashes are not those of its rows")
-    return captured.values
+    return captured
 
 
 def delete_copy(directory: Path, name: str) -> None:

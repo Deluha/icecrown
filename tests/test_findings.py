@@ -48,6 +48,9 @@ def test_the_values_of_the_enumerations_are_text() -> None:
         "scale",
         "storage",
         "nulls",
+        "uncompared",
+        "rows_reordered",
+        "unkeyed",
     ]
 
 
@@ -92,6 +95,15 @@ def test_the_values_of_the_enumerations_are_text() -> None:
         (
             make("nulls", INFO, column="x", before="some", after="none"),
             "x held nulls, and holds none now",
+        ),
+        (
+            make("uncompared"),
+            "the rows were not compared, because no column is on both sides with the same type",
+        ),
+        (make("rows_reordered"), "the rows are in another order"),
+        (
+            make("unkeyed", INFO),
+            "without a key, rows are only counted; a key tells which rows changed",
         ),
     ],
     ids=lambda given: str(given.kind) if isinstance(given, Finding) else "",

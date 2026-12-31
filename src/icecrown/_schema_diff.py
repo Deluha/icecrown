@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from icecrown._findings import Finding, FindingKind, Severity, render
 from icecrown._messages import counted
-from icecrown._soul import CaptureOptions, Column, Soul, capture
+from icecrown._soul import Capture, CaptureOptions, Column, Soul, capture
 from icecrown._sources import (
     Request,
     read_table,
@@ -19,7 +19,7 @@ from icecrown._sources import (
 from icecrown._types import LogicalType
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Collection, Mapping
 
     import pandas as pd
     import pyarrow as pa
@@ -103,15 +103,11 @@ def diff_schema(
     """
     # First, so that an option is checked also where neither side has a use for it.
     default = CaptureOptions(index=index)
-    if url_env is not None:
-        require_variable_name(url_env)
-        if not any(isinstance(side, (str, os.PathLike)) for side in (before, after)):
-            raise url_env_without_reference()
+    require_reference(url_env, before, after)
     was, old_misfits = _soul_of(before, after, default, url_env)
     now, new_misfits = _soul_of(after, before, default, url_env)
     unfit = {**old_misfits, **new_misfits}
-    findings = [*compare_schemas(was, now, unfit), *_unfit_on_one_side(was, now, unfit)]
-    return SchemaDiff(findings=tuple(findings))
+    return SchemaDiff(findings=tuple(schema_findings(was, now, unfit)))
 
 
 def _soul_of(
@@ -123,19 +119,74 @@ def _soul_of(
     """Return the soul of a side, and why each column that does not fit its type does not."""
     if isinstance(side, Soul):
         return side, {}
-    options = default
-    if isinstance(other, Soul):
-        index = other.options.index if default.index is None else default.index
-        options = replace(other.options, index=index)
+    options = options_beside(other, index=default.index) if isinstance(other, Soul) else default
+    captured = capture_side(side, options, url_env, rows=False)
+    return captured.soul, captured.unfit
+
+
+def require_reference(url_env: str | None, *sides: object) -> None:
+    """Refuse a `url_env` that is not the name of a variable, or that no side has a use for.
+
+    Raises:
+        OptionError: If it is given and invalid, or if no side is a reference.
+    """
+    if url_env is not None:
+        require_variable_name(url_env)
+        if not any(isinstance(side, (str, os.PathLike)) for side in sides):
+            raise url_env_without_reference()
+
+
+def options_beside(soul: Soul, *, index: bool | None) -> CaptureOptions:
+    """Return the options to capture a table with that is compared with a soul.
+
+    Args:
+        soul: The soul, whose options these are.
+        index: Whether the index of a DataFrame is data, or None for what the soul recorded.
+    """
+    return replace(soul.options, index=soul.options.index if index is None else index)
+
+
+def capture_side(
+    side: pa.Table | pd.DataFrame | str | os.PathLike[str],
+    options: CaptureOptions,
+    url_env: str | None,
+    *,
+    rows: bool,
+) -> Capture:
+    """Read and capture one side of a comparison, also where a column does not fit its type.
+
+    Args:
+        side: The table, or a reference to it.
+        options: The capture options.
+        url_env: As for `diff_schema`. A side that is not a reference has no use for it.
+        rows: Whether the rows are compared too, so that their hashes are kept.
+    """
     request = Request(
         schema=options.schema,
         # The order of the rows is no matter of the schema, and a database table has none.
-        row_order=False,
+        row_order=rows and options.row_order,
         url_env=url_env if isinstance(side, (str, os.PathLike)) else None,
     )
     arrived = read_table(side, index=options.index, request=request)
-    captured = capture(arrived, "schema", options, column_fingerprints=False, keep_unfit=True)
-    return captured.soul, captured.unfit
+    return capture(
+        arrived,
+        "diff",
+        options,
+        column_fingerprints=False,
+        keep_row_hashes=rows,
+        keep_unfit=True,
+    )
+
+
+def schema_findings(before: Soul, after: Soul, unfit: Mapping[str, str]) -> list[Finding]:
+    """Return all that a schema diff finds, the unfit columns that only one side has included.
+
+    Args:
+        before: The soul to compare with.
+        after: The soul that may have changed.
+        unfit: Why each column that does not fit its declared type does not, by its name.
+    """
+    return [*compare_schemas(before, after, unfit), *_unfit_on_one_side(before, after, unfit)]
 
 
 def _unfit_on_one_side(before: Soul, after: Soul, unfit: Mapping[str, str]) -> list[Finding]:
@@ -218,6 +269,19 @@ def _compare_columns(was: Column, now: Column, misfit: str | None) -> list[Findi
 def _reason(misfit: str) -> str:
     # Without its last sentence, the advice to whoever declares the type.
     return misfit.rpartition(". ")[0]
+
+
+def comparable_columns(before: Soul, after: Soul, unfit: Collection[str]) -> list[Column]:
+    """Return the columns of the first soul whose values can be compared with the second.
+
+    An unfit or retyped column is reported as that, whatever its values did.
+    """
+    now = by_name(after)
+    return [
+        column
+        for column in before.columns
+        if column.name in now and column.name not in unfit and column.type == now[column.name].type
+    ]
 
 
 def by_name(soul: Soul) -> dict[str, Column]:
