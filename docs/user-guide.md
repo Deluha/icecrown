@@ -173,8 +173,13 @@ directory.
 | `sql` | `.sql` | The result of the query in the file, or, as `"sql:orders"`, a table of a [database](#databases) |
 
 Only local files are read: a reference with a URI scheme, such as `s3://`, is refused. Download the file
-first. pandas writes an index other than the default one into a Parquet file as a column, so it counts as
-data here; into a CSV file it writes any index, unless told `index=False`.
+first.
+
+pandas writes the index of a DataFrame into a CSV file as a column, unless told `index=False`, and a column
+counts as data here. Into a Parquet file it writes an index as a column too, apart from a `RangeIndex`, such
+as the default one or that of the slice `frame[3:6]`: that one is only in the metadata of the file, which is
+not read. When such an index is data, make it a column before you write the file:
+`frame.reset_index().to_parquet(path)`.
 
 A Parquet file with timestamps of the legacy type INT96 is refused with a `SourceError` when one of them
 does not fit in nanoseconds, which reach from 1677 to 2262. Versions of pyarrow before 23 also wrote some
@@ -360,7 +365,7 @@ one line, unless `NO_COLOR` is set. `python -m icecrown` is the same command.
 |---|---|
 | 0 | The data matches, or the command did what it was asked to |
 | 1 | Drift |
-| 2 | A mistake in the arguments, in `icecrown.toml` or in an option, a baseline that cannot be used, or a file that the system refuses to read or write, such as one in the store folder |
+| 2 | A mistake in the arguments, in `icecrown.toml` or in an option, an environment variable that is not set, a missing extra or database driver, a baseline that cannot be used, or a file that the system refuses to read or write, such as one in the store folder |
 | 3 | The snapshot has no baseline |
 | 4 | The source cannot be read, or holds data that cannot be fingerprinted |
 | 5 | An unexpected internal error. Its text is not shown, because it can hold a value; please report it |
