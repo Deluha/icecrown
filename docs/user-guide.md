@@ -356,6 +356,8 @@ The first four take two flags, after the name of the command:
 - `--quiet`, or `-q`, writes nothing but errors, so drift shows in the exit code alone.
 
 There is no flag for a URL or a query, because both would end up in the history of the shell and in CI logs.
+An error of the command shows `(a URL, not shown)` in place of anything that looks like a URL, also when it
+is the name of a column.
 Reports go to standard output and errors to standard error. An interactive terminal also shows a banner of
 one line, unless `NO_COLOR` is set. `python -m icecrown` is the same command.
 

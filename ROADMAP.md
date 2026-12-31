@@ -479,7 +479,8 @@ Decided (delegated, 2026-12-31):
   field is read as text, and a declared column is then parsed from its text. An empty field is the empty
   string in a text column and a missing value in a column declared as another type; no other text means
   "missing". A blank line is a row with one empty field, so it is refused in a file with more columns
-  instead of being skipped. Another dialect is read with pyarrow or pandas and passed as a table. The
+  instead of being skipped. Text after a closing quote, a quote that is never closed and a row that is
+  longer than 16 MiB are refused as well. Another dialect is read with pyarrow or pandas and passed as a table. The
   baseline already records the declared types, and every other column is text, so the format of the
   baseline file does not change.
 - **SQL.** The types follow the values that the driver returns, for a table as for a query. A column whose

@@ -13,7 +13,13 @@ from icecrown._frozen import delete_copy, write_copy
 from icecrown._messages import bounded, counted, printable
 from icecrown._soul import CaptureOptions, Column, Soul, capture, require_bool
 from icecrown._sources import Request, read_table
-from icecrown._store import frozen_path, read_baseline, refuse_existing, write_baseline
+from icecrown._store import (
+    baseline_path,
+    frozen_path,
+    read_baseline,
+    refuse_existing,
+    write_baseline,
+)
 from icecrown._types import LogicalType, logical_type
 
 if TYPE_CHECKING:
@@ -279,14 +285,19 @@ def _record(  # noqa: PLR0913  # what `freeze` and `accept` share, by keyword
                 "without that column, or declare the column as a float in the schema."
             )
             raise OptionError(msg)
-    # An unwanted copy goes last, because the earlier baseline needs it until the new one is there.
+    # Without an earlier baseline, nothing needs a copy that was left. It goes first, so that a
+    # `freeze` that cannot delete it writes nothing and can be run again.
+    replaces = baseline_path(folder, name).exists()
+    if not frozen_copy and not replaces:
+        delete_copy(folder, name)
+    # Otherwise it goes last, because the earlier baseline needs it until the new one is there.
     # So an interruption leaves at most the copy of another baseline. `read_copy` refuses it unless
     # the fingerprints are equal, but a later `accept` that is not told whether to keep a copy finds
     # it and writes a new one in its place.
     if frozen_copy:
         write_copy(folder, captured)
     write_baseline(folder, captured.soul)
-    if not frozen_copy:
+    if not frozen_copy and replaces:
         delete_copy(folder, name)
     return captured.soul
 

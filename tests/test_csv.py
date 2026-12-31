@@ -295,6 +295,26 @@ def test_a_row_may_be_long_but_not_longer_than_a_block(path: Path) -> None:
     assert "longer than 16 MiB" in message
 
 
+def test_a_row_up_to_the_limit_is_read_wherever_it_starts(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    size = 16
+    monkeypatch.setattr(_csv, "_BLOCK", size)
+    monkeypatch.setattr(_csv, "_LONGEST_ROW", size)
+    for short in range(size + 1):
+        for length in range(1, size):  # with its line break, up to the limit
+            rows = ["1"] * short + ["a" * length, "2"]
+            text = "x\n" + "".join(f"{row}\n" for row in rows)
+            assert read(path, text).column("x").to_pylist() == rows
+
+
+def test_a_ragged_row_that_is_not_utf_8_prints_nothing(
+    path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    assert "UTF-8" in refusal(path, b"c,d\n1,2\n\xe9\n")
+    assert capfd.readouterr() == ("", "")
+
+
 def test_a_header_without_a_line_break_is_refused(path: Path) -> None:
     assert "a header without a line break" in refusal(path, "x,y")
 

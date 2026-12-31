@@ -201,8 +201,12 @@ def _parse_rows(target: Path, rows: bytes, names: list[str] | None, before: int)
             ),
         )
 
-    # A copy that belongs to pyarrow. A thread of its reader can be the last to release the source,
-    # and if that is an object of Python, the interpreter aborts or hangs at exit.
+    # pyarrow cannot pass a row that is not UTF-8 to the handler, and prints a traceback instead.
+    rows.decode()
+    # A copy that belongs to pyarrow, never the file: a thread that still reads ahead moves the
+    # position of the file, and the next reader then loses rows without an error. The thread can
+    # also be the last to release the source, and if that is an object of Python, the interpreter
+    # aborts or hangs at exit.
     copy = pa.BufferOutputStream()
     copy.write(_BYTE_ORDER_MARK)  # pyarrow skips one, and the first value may start with another
     copy.write(rows)

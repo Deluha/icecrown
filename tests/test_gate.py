@@ -123,6 +123,19 @@ def test_freezing_without_a_copy_deletes_one_that_was_left(store: Path) -> None:
     assert not (store / "frozen" / "orders.parquet").exists()
 
 
+def test_a_freeze_that_cannot_delete_a_copy_writes_nothing(
+    store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    freeze(ORDERS, "orders", frozen_copy=True, directory=store)
+    (store / "snapshots" / "orders.json").unlink()
+    with monkeypatch.context() as patch:
+        patch.setattr("icecrown._gate.delete_copy", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            freeze(ORDERS, "orders", directory=store)
+    assert not (store / "snapshots" / "orders.json").exists()
+    freeze(ORDERS, "orders", directory=store)
+
+
 def interrupt(*_: object) -> NoReturn:
     raise KeyboardInterrupt
 
