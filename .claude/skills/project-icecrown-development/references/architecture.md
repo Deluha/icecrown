@@ -24,6 +24,7 @@ points. Planned modules carry the phase that adds them.
 | `_config.py` | Gunship Battle | `icecrown.toml` | 2 |
 | `__main__.py` | Gunship Battle | The `icecrown` command (entry point, flow only) | 2 |
 | `_command.py` | Gunship Battle | What each subcommand does, and the exit codes | 2 |
+| `_arguments.py` | Gunship Battle | The flags of `icecrown diff` for the rows: their values and where they belong | 4 |
 | `_findings.py` | Lord Marrowgar | The finding model and its console rendering | 3 |
 | `_schema_diff.py` | Lord Marrowgar | Schema comparison of two souls | 3 |
 | `_row_diff.py` | Blood Prince Council | Reconciliation of rows, with a key or without | 4 |

@@ -3,23 +3,23 @@
 **Snapshot testing for tabular data.** Freeze the output of a data pipeline, verify it on every run
 or pull request, and see which columns, rows and values changed.
 
-> **Status: in development.** Nothing is released yet. `freeze`, `verify`, `accept` and the schema diff
-> are usable from Python and as the `icecrown` command, and the row and value diff from Python. The
-> scope, the build order and each phase's status are in
+> **Status: in development.** Nothing is released yet. `freeze`, `verify`, `accept` and `diff` are usable
+> from Python and as the `icecrown` command. The scope, the build order and each phase's status are in
 > [`ROADMAP.md`](https://github.com/Deluha/icecrown/blob/main/ROADMAP.md).
 
 ## What it does
 
 Unit tests cover code, not data. A refactor that "changes nothing" can still shift a rating, drop forty
 rows or turn a column from integer to float. Icecrown gives a pipeline the safety net a UI gets from
-snapshot tests. All of it exists today, a part of the third step only from Python:
+snapshot tests. All of it exists today:
 
 1. **Freeze** a dataset: capture a deterministic fingerprint (and optionally a frozen copy) as the
    baseline.
 2. **Verify** on every run or pull request: recompute the fingerprint and compare.
-3. **Explain** a mismatch: `verify` names the columns that changed, and `diff --schema` compares two
-   schemas. From Python, `diff` tells by a key which rows were added, removed or changed, and which
-   values moved beyond the declared tolerances.
+3. **Explain** a mismatch: `verify` names the columns that changed, and `diff` tells by a key how
+   many rows were added, removed or changed, and in which columns values moved beyond the declared
+   tolerances. From Python it also gives the rows and the largest moves. `diff --schema` compares two
+   schemas.
 4. **Accept** an intended change explicitly; the commit that changes the baseline file is the record.
 
 The baseline is a small, hash-only text file committed next to the code — no cell values — and the same

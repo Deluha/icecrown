@@ -10,6 +10,7 @@ import subprocess
 import sys
 import sysconfig
 from contextlib import closing
+from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -18,7 +19,7 @@ import pyarrow.parquet as pq
 import pytest
 
 import icecrown
-from icecrown import _command, _errors, _messages
+from icecrown import _arguments, _command, _errors, _messages
 from icecrown.__main__ import main
 
 if TYPE_CHECKING:
@@ -329,6 +330,313 @@ def test_diff_schema_takes_the_variable_of_each_form(
     assert run("diff", "--schema", "sql:sales", "sql:sales") == (0, "schema: equal.\n", "")
 
 
+# --- The row diff -------------------------------------------------------------------------------
+
+PARQUET = '[snapshots.orders]\nsource = "orders.parquet"\nfrozen_copy = true\n'
+# Neither a key nor a value of these tables is part of a name, a count or the size of a move.
+KEY, VALUE = "k-7731", 5150.0
+BEFORE = pa.table({"id": ["a", KEY, "c"], "amount": [1.0, VALUE, 3.0], "a=b": [1.0, 2.0, 3.0]})
+
+
+def save(table: pa.Table, path: str = "orders.parquet") -> None:
+    pq.write_table(table, path)
+
+
+def with_column(name: str, values: list[Any], table: pa.Table = BEFORE) -> pa.Table:
+    return table.set_column(table.column_names.index(name), name, pa.array(values))
+
+
+@pytest.mark.usefixtures("color")
+@pytest.mark.parametrize(
+    ("after", "report", "code", "strict"),
+    [
+        (BEFORE, "diff: equal. 3 rows.\n", 0, 0),
+        (
+            BEFORE.append_column("channel", pa.array(["x", "y", "z"])),
+            "diff: equal. 3 rows.\n  added (warning): channel\n",
+            0,
+            1,
+        ),
+        (
+            with_column("amount", [1.004, VALUE + 4.5, 3.0]).slice(0, 2),
+            (
+                "diff: different. 1 row removed, 1 row changed. 3 rows before, 2 rows after.\n"
+                "  changed amount: 1 row, largest move 4.5\n"
+                "  within tolerance: 1 row\n"
+            ),
+            1,
+            1,
+        ),
+        (
+            BEFORE.drop_columns(["id"]),
+            (
+                "diff: different. 3 rows before, 3 rows after.\n  removed: id\n"
+                "  note: the rows were not compared, because these key columns are not on both "
+                "sides with the same type: id\n"
+            ),
+            1,
+            1,
+        ),
+    ],
+    ids=["equal", "warning", "changed", "uncompared"],
+)
+def test_diff_in_both_forms(run: Any, after: pa.Table, report: str, code: int, strict: int) -> None:
+    declare(f'{PARQUET}key = ["id"]\ntolerances = {{ amount = {{ absolute = 0.01 }} }}\n')
+    save(BEFORE)
+    save(BEFORE, "before.parquet")
+    assert run("freeze", "orders")[0] == 0
+    save(after)
+    assert run("diff", "orders") == (code, report, "")
+    assert run("diff", "orders", "--strict") == (strict, report, "")
+    assert run("diff", "--strict", "orders", "--quiet") == (strict, "", "")
+    # Two references need no configuration file, and do not read one.
+    declare("not TOML")
+    keyed = ("diff", "before.parquet", "orders.parquet", "--key", "id")
+    given = (*keyed, "--absolute-tolerance", "amount=0.01")
+    assert run(*given) == (code, report, "")
+    assert run(*given, "--strict") == (strict, report, "")
+    assert run(*given, "-q") == (code, "", "")
+
+
+def test_diff_without_a_key_counts_rows(run: Any) -> None:
+    declare(PARQUET)
+    save(BEFORE)
+    save(BEFORE, "before.parquet")
+    assert run("freeze", "orders")[0] == 0
+    save(with_column("amount", [1.0, VALUE, 9.0]))
+    report = (
+        "diff: different. 1 row appeared, 1 row disappeared. 3 rows before, 3 rows after.\n"
+        "  note: without a key, rows are only counted; a key tells which rows changed\n"
+    )
+    assert run("diff", "orders", "--strict") == (1, report, "")
+    assert run("diff", "before.parquet", "orders.parquet") == (1, report, "")
+
+
+def test_the_flags_of_two_references(run: Any) -> None:
+    region = pa.array(["n", "n", "s"])
+    save(BEFORE.append_column("region", region), "a.parquet")
+    after = with_column("a=b", [1.1, 2.0, 3.0], with_column("amount", [1.004, float("nan"), 3.0]))
+    save(after.append_column("region", region), "b.parquet")
+    save(with_column("amount", [1.0, None, 3.0]).append_column("region", region), "c.parquet")
+
+    def changed(before: str, *flags: str) -> list[str]:
+        _, out, err = run("diff", before, "b.parquet", "--key", "id", "--key", "region", *flags)
+        assert err == ""
+        lines = [line.split(",")[0] for line in out.splitlines()]
+        return [line for line in lines if line.startswith("  changed")]
+
+    both = ["  changed amount: 2 rows", "  changed a=b: 1 row"]
+    one = ["  changed amount: 1 row", "  changed a=b: 1 row"]
+    assert changed("a.parquet") == both
+    assert changed("a.parquet", "--rounding", "amount=2") == one
+    assert changed("a.parquet", "--relative-tolerance", "amount=0.01") == one
+    # The last sign ends the name. The row is changed all the same, by its amount.
+    assert changed("a.parquet", "--absolute-tolerance", "a=b=0.11") == both[:1]
+    # One tolerance of each kind for one column, and the values pass the first or the second.
+    limits = ("--absolute-tolerance", "amount=0.0001", "--relative-tolerance", "amount=0.01")
+    assert changed("a.parquet", *limits) == one
+    # A NaN in the place of a null.
+    assert changed("c.parquet", "--rounding", "amount=2") == ["  changed a=b: 1 row"]
+    assert changed("c.parquet", "--rounding", "amount=2", "--nan-is-value") == one
+
+
+ROW_FLAGS = [
+    ["--key", "id"],
+    ["--absolute-tolerance", "amount=1"],
+    ["--relative-tolerance", "amount=1"],
+    ["--rounding", "amount=1"],
+    ["--nan-is-value"],
+]
+
+
+@pytest.mark.usefixtures("color")
+@pytest.mark.parametrize("flag", ROW_FLAGS, ids=lambda flag: flag[0])
+def test_the_flags_of_the_rows_are_for_two_references(run: Any, flag: list[str]) -> None:
+    code, out, err = run("diff", "orders", *flag)
+    assert (code, out) == (2, "")
+    assert f"error: {flag[0]}: only for two references" in err
+    assert "icecrown.toml declares these" in err
+    code, out, err = run("diff", "orders", "--schema", *flag)
+    assert (code, out) == (2, "")
+    code, out, err = run("diff", "orders.csv", "orders.csv", "--schema", *flag)
+    assert (code, out) == (2, "")
+    assert f"error: {flag[0]}: not with --schema" in err
+
+
+@pytest.mark.usefixtures("color")
+@pytest.mark.parametrize(
+    ("flags", "problem"),
+    [
+        (["--absolute-tolerance", "amount"], "--absolute-tolerance: 'amount' is not of the form"),
+        (["--absolute-tolerance", "0.01"], "--absolute-tolerance: '0.01' is not of the form"),
+        (["--relative-tolerance", "amount="], "--relative-tolerance: 'amount=' is not of the"),
+        (["--relative-tolerance", "amount=1%"], "--relative-tolerance: 'amount=1%' is not of"),
+        (["--absolute-tolerance", "amount=-1"], "--absolute-tolerance: The absolute tolerance is"),
+        (["--relative-tolerance", "amount=nan"], "--relative-tolerance: The relative tolerance"),
+        (["--absolute-tolerance", "amount=inf"], "--absolute-tolerance: The absolute tolerance"),
+        (["--rounding", "amount"], "--rounding: 'amount' is not of the form COLUMN=PLACES"),
+        (["--rounding", "amount=1.5"], "--rounding: 'amount=1.5' is not of the form"),
+        (["--rounding", "amount=16"], '--rounding: The rounding of column "amount" is 16'),
+        (
+            ["--rounding", "amount=1", "--rounding", "amount=2"],
+            "--rounding: the column 'amount' is",
+        ),
+        (["--absolute-tolerance", "a=1"] * 2, "--absolute-tolerance: the column 'a' is given tw"),
+        (["--relative-tolerance", "a=1"] * 2, "--relative-tolerance: the column 'a' is given tw"),
+        (["--key", "id", "--key", "id"], "The option key names a column more than once"),
+        (["--absolute-tolerance", "amount=1"], "The option tolerances is given without a key"),
+        (["--key", "id", "--rounding", "gone=1"], "names the column 'gone', which neither side"),
+        (["--key", "amount", "--absolute-tolerance", "amount=1"], "names the key column 'amount'"),
+    ],
+)
+def test_a_flag_that_cannot_be_used(run: Any, flags: list[str], problem: str) -> None:
+    save(BEFORE)
+    code, out, err = run("diff", "orders.parquet", "orders.parquet", *flags)
+    assert (code, out) == (2, "")
+    assert problem in err
+    assert "Traceback" not in err
+
+
+def test_a_number_is_the_one_that_is_written() -> None:
+    # More digits than a float holds.
+    given = _arguments.absolute_tolerance("a=0.12345678901234567890123")
+    assert given == ("a", Decimal("0.12345678901234567890123"))
+
+
+@pytest.mark.usefixtures("color")
+@pytest.mark.parametrize("declared", ["", "frozen_copy = true\n"])
+def test_diff_without_a_frozen_copy(run: Any, declared: str) -> None:
+    assert run("freeze", "orders")[0] == 0
+    # Declared or not, as in a clone: the baseline does not say whether there was a copy.
+    declare(f"{ORDERS}{declared}")
+    code, out, err = run("diff", "orders")
+    assert (code, out) == (2, "")
+    copy = Path(".icecrown/frozen/orders.parquet")
+    assert f'No frozen copy for snapshot "orders": there is no file {copy}. Without' in err
+    assert "icecrown verify orders tells only whether the data matches, and which columns" in err
+    assert "frozen_copy = true in icecrown.toml" in err
+    assert "Run: icecrown accept orders" in err
+    assert "icecrown diff BEFORE AFTER" in err
+    assert err.count("\n") == 1
+    # The way that it names.
+    declare(f"{ORDERS}frozen_copy = true\n")
+    assert run("accept", "orders")[0] == 0
+    assert run("diff", "orders") == (0, "diff: equal. 2 rows.\n", "")
+
+
+def test_diff_and_the_other_errors_of_a_snapshot(run: Any) -> None:
+    assert run("diff", "gone")[0] == 2
+    assert run("diff", "orders")[0] == 3
+    declare(f"{ORDERS}frozen_copy = true\n")
+    assert run("freeze", "orders")[0] == 0
+    declare(f"{ORDERS}frozen_copy = true\nrow_order = true\n")
+    code, out, err = run("diff", "orders")
+    assert (code, out) == (2, "")
+    assert "disagrees with its baseline on: row_order" in err
+    declare(f"{ORDERS}frozen_copy = true\n")
+    Path(".icecrown/frozen/orders.parquet").write_bytes(b"not Parquet")
+    code, out, err = run("diff", "orders")
+    assert (code, out) == (2, "")
+    assert "cannot be read as a Parquet file" in err
+    assert run("accept", "orders")[0] == 0
+    Path("orders.csv").unlink()
+    assert run("diff", "orders")[0] == 4
+
+
+def test_a_baseline_does_not_record_the_key_and_the_tolerances(run: Any) -> None:
+    save(BEFORE)
+    declare(PARQUET)
+    assert run("freeze", "orders")[0] == 0
+    recorded = BASELINE.read_bytes()
+    keyed = f'{PARQUET}key = ["id"]\ntolerances = {{ amount = {{ absolute = 1 }} }}\n'
+    for text in (keyed, PARQUET):
+        declare(text)
+        assert run("verify", "orders")[0] == 0
+        assert run("diff", "orders")[0] == 0
+        assert run("diff", "orders", "--schema")[0] == 0
+        assert run("accept", "orders")[0] == 0
+        assert BASELINE.read_bytes() == recorded
+
+
+@pytest.mark.parametrize("key", ["", 'key = ["id"]\n'], ids=["without-key", "key"])
+@pytest.mark.parametrize("nan_is_null", [True, False])
+@pytest.mark.parametrize(
+    ("values", "same"),
+    [([1.004, None], True), ([1.0, float("nan")], None), ([1.1, None], False)],
+    ids=["rounded", "nan", "changed"],
+)
+def test_diff_agrees_with_verify(
+    run: Any, values: list[Any], same: bool | None, nan_is_null: bool, key: str
+) -> None:
+    option = f"nan_is_null = {str(nan_is_null).lower()}\n"
+    declare(f"{PARQUET}{key}{option}rounding = {{ amount = 2 }}\n")
+    save(pa.table({"id": [1, 2], "amount": [1.0, None]}))
+    assert run("freeze", "orders")[0] == 0
+    save(pa.table({"id": [1, 2], "amount": values}))
+    code = 0 if (nan_is_null if same is None else same) else 1
+    assert run("verify", "orders")[0] == code
+    assert run("diff", "orders")[0] == code
+
+
+@pytest.mark.usefixtures("color")
+def test_no_output_holds_a_key_or_a_value(run: Any) -> None:
+    keyed = f'{PARQUET}key = ["id"]\n'
+    declare(keyed)
+    save(BEFORE)
+    save(BEFORE, "before.parquet")
+    assert run("freeze", "orders")[0] == 0
+    texts = []
+    for after in (
+        with_column("amount", [1.0, VALUE + 1, 3.0]),
+        BEFORE.slice(0, 1),
+        with_column("id", [KEY, KEY, "c"]),
+        with_column("id", ["a", None, "c"]),
+        with_column("amount", ["x", str(VALUE), "y"]),
+    ):
+        save(after)
+        texts += run("diff", "orders")[1:]
+        texts += run("diff", "before.parquet", "orders.parquet", "--key", "id")[1:]
+        texts += run("diff", "before.parquet", "orders.parquet")[1:]
+    # A tolerance on a text column, and a declared type that the values do not fit.
+    flags = ("--key", "id", "--absolute-tolerance", "amount=1")
+    save(after, "before.parquet")
+    texts += run("diff", "before.parquet", "orders.parquet", *flags)[1:]
+    text = "".join(texts)
+    for part in ("different", "is not unique", "is null", "retyped", "can have a tolerance"):
+        assert part in text
+    assert KEY not in text
+    assert "515" not in text
+
+
+def test_diff_starts_at_the_folder_of_the_file(
+    run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    declare(f"{ORDERS}frozen_copy = true\n")
+    assert run("freeze", "orders")[0] == 0
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    given = ("diff", "orders", "--config", str(Path("..") / "icecrown.toml"))
+    assert run(*given) == (0, "diff: equal. 2 rows.\n", "")
+
+
+def test_diff_takes_the_variable_of_each_form(
+    run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("sqlalchemy")
+    path = tmp_path / "shop.db"
+    with closing(sqlite3.connect(path)) as connection:
+        connection.executescript("CREATE TABLE sales (id INTEGER); INSERT INTO sales VALUES (1);")
+    declare('[snapshots.sales]\nsource = "sql:sales"\nurl_env = "SHOP_URL"\nfrozen_copy = true\n')
+    monkeypatch.delenv("ICECROWN_DB_URL", raising=False)
+    monkeypatch.setenv("SHOP_URL", f"sqlite:///{path}")
+    assert run("freeze", "sales")[0] == 0
+    assert run("diff", "sales") == (0, "diff: equal. 1 row.\n", "")
+    assert run("diff", "sql:sales", "sql:sales")[0] == 2
+    monkeypatch.setenv("ICECROWN_DB_URL", f"sqlite:///{path}")
+    assert run("diff", "sql:sales", "sql:sales") == (0, "diff: equal. 1 row.\n", "")
+
+
 def test_a_control_character_in_a_reference_is_escaped(run: Any) -> None:
     for arguments in (["\x1b[31m.csv", "orders.csv"], ["\x1b[31m"], ["a", "b", "\x1b[31m"]):
         code, out, err = run("diff", "--schema", *arguments)
@@ -351,12 +659,13 @@ def test_a_control_character_in_a_reference_is_escaped(run: Any) -> None:
         ["verify", "orders", "--conf", "icecrown.toml"],
         ["verify", "orders", "--qui"],
         ["--vers"],
-        ["diff", "orders"],
-        ["diff", "a.csv", "b.csv"],
+        ["diff"],
         ["diff", "--schema"],
         ["diff", "--schema", "a.csv", "b.csv", "c.csv"],
         ["diff", "--schema", "a.csv", "b.csv", "--config", "icecrown.toml"],
+        ["diff", "a.csv", "b.csv", "--config", "icecrown.toml"],
         ["verify", "orders", "--strict"],
+        ["verify", "orders", "--key", "id"],
     ],
 )
 def test_a_usage_error(run: Any, arguments: Sequence[str], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -382,6 +691,12 @@ def test_a_usage_error(run: Any, arguments: Sequence[str], monkeypatch: pytest.M
         ["diff", "--schema", "orders.csv", URL],
         ["diff", "--schema", "orders.csv", "orders.csv", URL],
         ["diff", "--schema", "orders", "--config", URL],
+        ["diff", URL],
+        ["diff", URL, "orders.csv"],
+        ["diff", "orders.csv", "orders.csv", "--key", URL],
+        ["diff", "orders.csv", "orders.csv", "--rounding", URL],
+        ["diff", "orders.csv", "orders.csv", "--rounding", f"{URL}=1"],
+        ["diff", "orders.csv", "orders.csv", *["--absolute-tolerance", f"{URL}=1"] * 2],
         ["status", "--config", f"{URL}/{'x' * 300}"],  # the system refuses so long a name
     ],
 )

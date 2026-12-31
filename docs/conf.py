@@ -21,7 +21,9 @@ nitpicky = True
 # without network access cannot look up, and `Soul` under the private name it is imported by.
 nitpick_ignore = [
     ("py:class", "collections.abc.Mapping"),
+    ("py:class", "collections.abc.Sequence"),
     ("py:class", "icecrown._soul.Soul"),
+    ("py:class", "icecrown._value_diff.Tolerance"),
     ("py:class", "os.PathLike"),
     ("py:class", "pandas.DataFrame"),
     ("py:class", "pyarrow.Schema"),

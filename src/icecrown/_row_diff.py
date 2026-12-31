@@ -199,7 +199,7 @@ def diff(  # noqa: PLR0913  # the capture options, by keyword
             "soul as the side before, where it stands for its frozen copy."
         )
         raise UnsupportedDataError(msg)
-    names = _key_names(key)
+    names = key_names(key)
     limits = declared_tolerances(tolerances, names)
     given = given_options(schema, rounding=rounding, nan_is_null=nan_is_null)
     if isinstance(before, Soul):
@@ -403,8 +403,12 @@ def _is_increasing(places: pa.ChunkedArray) -> bool:
 # --- The options --------------------------------------------------------------------------------
 
 
-def _key_names(key: object) -> tuple[str, ...]:
-    """Return the names of the key columns, none without a key."""
+def key_names(key: object) -> tuple[str, ...]:
+    """Return the names of the key columns, none without a key.
+
+    Raises:
+        OptionError: If the key is not a name or a sequence of names, or has none or one twice.
+    """
     if key is None:
         return ()
     names = (key,) if isinstance(key, str) else key

@@ -47,6 +47,9 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   a soul and a table. With a key they tell which rows were added, removed and changed; without one they
   count the rows that appeared and disappeared. For each changed column, a `ColumnChange` has the number of
   rows and the largest changes, each a `Move`. A [`Tolerance`](docs/user-guide.md#tolerances), absolute or
-  relative, says how far the values of an integer, float, decimal or timestamp column may move.
+  relative, says how far the values of an integer, float, decimal or timestamp column may move. The command
+  does the same with [`icecrown diff`](docs/user-guide.md#diff-from-the-command-line), which no longer needs
+  `--schema`: for a snapshot by the new keys `key` and `tolerances` of `icecrown.toml`, and for two references
+  by flags such as `--key`. Rows that differ exit with 1.
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main

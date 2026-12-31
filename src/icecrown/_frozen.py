@@ -81,10 +81,7 @@ def read_copy(directory: Path, soul: Soul) -> Capture:
             # interpreter hang or abort at exit (seen on pyarrow 18.0.0 and 26.0.1).
             table = pq.ParquetFile(file).read(use_threads=False)
     except FileNotFoundError as err:
-        msg = (
-            f'No frozen copy for snapshot "{soul.name}": there is no file {path}. Freeze the '
-            "snapshot again with a copy."
-        )
+        msg = f"{missing_copy(path, soul.name)} Freeze the snapshot again with a copy."
         raise FrozenCopyError(msg) from err
     except (pa.ArrowException, OSError, UnicodeDecodeError) as err:
         # The last comes from a damaged column name.
@@ -115,6 +112,11 @@ def read_copy(directory: Path, soul: Soul) -> Capture:
     if not table.column(_ROW_HASH).equals(captured.row_hashes):
         raise _mismatch(path, "its row hashes are not those of its rows")
     return captured
+
+
+def missing_copy(path: Path, name: str) -> str:
+    """Return the sentence that says that a snapshot has no copy, without what to do about it."""
+    return f'No frozen copy for snapshot "{name}": there is no file {path}.'
 
 
 def delete_copy(directory: Path, name: str) -> None:
