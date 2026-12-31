@@ -23,7 +23,7 @@ from icecrown._errors import (
     UnsupportedDataError,
 )
 from icecrown._soul import CaptureOptions, Column, Soul, capture
-from icecrown._types import LogicalType, storage_name
+from icecrown._types import _PATH_ZONE, LogicalType, storage_name
 from icecrown._versions import FINGERPRINT_SPEC_VERSION, STORE_FORMAT_VERSION
 from test_types import TYPE_PAIRS, sample, unchecked_runs
 
@@ -368,11 +368,11 @@ def test_the_row_hashes_are_kept_only_when_asked() -> None:
 
 names = st.text(max_size=5) | st.sampled_from(['"', "\\", "\n", "\x00", "\x7f", "\u2028", "\u00e9"])
 hashes = st.binary(min_size=32, max_size=32).map(bytes.hex)
+# Without a path, which is refused as a time zone.
+zones = st.text(min_size=1, max_size=5).filter(lambda zone: not _PATH_ZONE.match(zone))
 arrow_types = st.one_of(
     st.sampled_from([arrow for _, arrow in TYPE_PAIRS]),
-    st.builds(
-        pa.timestamp, st.sampled_from(["s", "ms", "us", "ns"]), st.text(min_size=1, max_size=5)
-    ),
+    st.builds(pa.timestamp, st.sampled_from(["s", "ms", "us", "ns"]), zones),
     st.builds(pa.decimal128, st.integers(1, 38), st.integers(-50, 50)),
     st.builds(pa.binary, st.integers(0, 2**31 - 1)),
 )
