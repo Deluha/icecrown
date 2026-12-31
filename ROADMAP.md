@@ -684,10 +684,10 @@ Decided (owner, 2026-12-23):
 ### After v0.1
 
 Not planned in detail. Candidates, in no agreed order, each a codename from the table above: Valithria
-Dreamwalker (writing a thawed table back to a source), Festergut and Rotface (drift and rot checks that need no row-level baseline),
-Blood-Queen Lana'thel (lineage), Professor Putricide (fault injection), Sindragosa (retention and a
-remote store), and further Gunship sources (polars, DuckDB). The owner picks the v0.2 scope when v0.1
-is tagged.
+Dreamwalker (writing a thawed table back to a source), Festergut and Rotface (drift and rot checks that
+need no row-level baseline), Blood-Queen Lana'thel (lineage), Professor Putricide (fault injection),
+Sindragosa (retention and a remote store), and further Gunship sources (polars, DuckDB). The owner picks
+the v0.2 scope when v0.1 is tagged.
 
 A note for Sindragosa, not a plan: accepted states kept under a label. The hazards to settle first:
 

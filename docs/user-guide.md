@@ -114,9 +114,9 @@ values in version control; the [store format](reference/store-format.md#frozen-c
 ### The result
 
 Drift is a result, not an exception. The result is true when the table matches, and `str(result)` is the
-report above. The report names at most ten columns of each kind and gives at most ten notes, with a count
-of the rest, and leaves out the middle of a name or a note of more than 300 characters. These attributes
-hold everything:
+report above. The report names at most ten columns of each kind and gives at most ten notes, those about
+drift first, with a count of the rest, and leaves out the middle of a name or a note of more than 300
+characters. These attributes hold everything:
 
 | Attribute | Holds |
 |---|---|
@@ -163,7 +163,7 @@ A dash means that the comparison never reports the kind:
 | `added` | `breaking` | `warning` | Only the second table has the column | `after`: its logical type |
 | `removed` | `breaking` | `breaking` | Only the baseline, or the first table, has the column | `before`: its logical type |
 | `retyped` | `breaking` | `breaking` | The column has another logical type | The two types |
-| `unfit` | `breaking` | `breaking` | The column does not fit its declared type; `detail` says why | The type on each side: the recorded one, and the one it arrived as |
+| `unfit` | `breaking` | `breaking` | The column does not fit its declared type; `detail` says why | The type on each side: the recorded one where the baseline or soul is, and the one it arrived as where the table is |
 | `reordered` | `breaking` | `warning` | The columns that both have are in another order; in `verify` only when `column_order` is on | |
 | `paired` | `breaking` | – | The same values, paired differently across rows; with `row_order`, `detail` says that the rows may be in another order instead | |
 | `unattributed` | `breaking` | – | The content differs, and the baseline has no column fingerprints to say where | |
@@ -201,7 +201,8 @@ The first line gives the outcome and counts the [findings](#findings) of each se
 | `info` | Another storage type, time zone or decimal scale, or nulls on one side only | `compatible` |
 
 Without any finding the outcome is `equal`. A `SchemaDiff` is true when nothing breaks, and its `findings`
-hold each difference. A renamed column reads as one removed and one added column.
+hold each difference. A renamed column reads as one removed and one added column. A changed precision of a
+decimal is not reported.
 
 Each side is a table, a [reference](#references), or a `Soul`, which `freeze` returns and a `VerifyResult`
 has as `baseline` and `actual`:
@@ -210,7 +211,9 @@ has as `baseline` and `actual`:
   types. A column that cannot be converted to its declared type is `unfit`.
 - **Two tables** are captured with the default options, so no type is declared. The columns of a
   [CSV file](#csv-files) are then all strings, and only their names and order can differ.
-- **Two souls** are compared as they are.
+- **Two souls** are compared as they are. A soul does not record that a column did not fit its declared
+  type, so the `baseline` and `actual` of a `VerifyResult` do not show it. Compare with the table itself, or
+  read the `findings` of the `VerifyResult`.
 
 `index` says whether the [index of a DataFrame](#dataframes) is data. When it is left out, the soul on the
 other side decides. `url_env` names the variable with the URL of a [database](#databases), and is refused
@@ -395,10 +398,11 @@ with the same defaults:
 - `index` is not a key, because a reference is never a DataFrame.
 
 The file is the whole declaration: an option that it leaves out has its default, whatever the baseline
-recorded. When the two disagree, `icecrown verify` is an error until you correct the file or run
-`icecrown accept`. Two keys are not compared, because a baseline does not record them: `url_env`, and
-`frozen_copy`, whose change takes effect at the next `icecrown accept`. An unknown key, a value of another type or an invalid name is a `ConfigError` that says where it
-is, such as `snapshots.ledger.rounding.balance`. The baselines are in `.icecrown/`, beside the file.
+recorded. When the two disagree, `icecrown verify` and `icecrown diff --schema NAME` are an error until you
+correct the file or run `icecrown accept`. Two keys are not compared, because a baseline does not record
+them: `url_env`, and `frozen_copy`, whose change takes effect at the next `icecrown accept`. An unknown
+key, a value of another type or an invalid name is a `ConfigError` that says where it is, such as
+`snapshots.ledger.rounding.balance`. The baselines are in `.icecrown/`, beside the file.
 
 ### The command
 
@@ -444,6 +448,8 @@ All of them but `--version` take these flags, after the name of the command:
   `diff` refuses it with two references.
 - `--quiet`, or `-q`, writes nothing but errors, so drift shows in the exit code alone.
 - `--strict`, of `diff` only, makes a warning exit with 1 too.
+
+Keep the two references of `diff` next to each other: a flag between them can be a usage error.
 
 There is no flag for a URL or a query, because both would end up in the history of the shell and in CI logs.
 An error of the command shows `(a URL, not shown)` in place of anything that looks like a URL, also when it

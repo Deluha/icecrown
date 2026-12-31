@@ -124,6 +124,16 @@ def test_a_retyped_column_says_nothing_of_its_storage_but_of_its_nulls() -> None
     assert [one.kind for one in diff.findings] == [FindingKind.RETYPED, FindingKind.NULLS]
 
 
+def test_a_decimal_that_becomes_another_type_has_no_scale_to_compare() -> None:
+    before, after = table(x=pa.decimal128(5, 2)), table(x=pa.float64())
+    for diff in (diff_schema(before, after), diff_schema(after, before)):
+        assert [one.kind for one in diff.findings] == [FindingKind.RETYPED]
+
+
+def test_the_precision_of_a_decimal_is_not_reported() -> None:
+    assert not diff_schema(table(x=pa.decimal128(5, 2)), table(x=pa.decimal128(9, 2))).findings
+
+
 # --- The report ---------------------------------------------------------------------------------
 
 
@@ -161,6 +171,18 @@ def test_the_headline_leaves_out_what_there_is_none_of(
     assert str(diff_schema(before, after)).split("\n")[0] == headline
 
 
+def test_information_does_not_hide_why_a_column_is_unfit() -> None:
+    names = [f"c{number}" for number in range(11)]
+    before = pa.table({**{name: pa.array([1], pa.int32()) for name in names}, "x": [1]})
+    after = pa.table({**{name: [1] for name in names}, "x": ["a"]})
+    soul = freeze(before, "orders", schema=pa.schema([("x", pa.int64())]))
+    diff = diff_schema(soul, after)
+    lines = str(diff).split("\n")
+    assert lines[1:3] == ["  unfit: x", f"  note: {diff.findings[-1].detail}"]
+    assert lines[-1] == "  note: and 2 more"
+    assert [one.kind for one in diff.findings[:-1]] == [FindingKind.STORAGE] * 11
+
+
 def test_a_hostile_column_name_stays_on_its_line() -> None:
     name = "a\n  removed: b\x1b[31m{0.kind}"
     diff = diff_schema(pa.table({name: pa.array([1], pa.int32())}), pa.table({name: [1]}))
@@ -191,6 +213,14 @@ def test_a_table_beside_a_soul_gets_the_types_that_the_soul_declares() -> None:
     narrow = pa.table({"x": pa.array([1], pa.int32())})
     assert facts(diff_schema(soul, narrow)) == [("storage", INFO, "x", "int64", "int32")]
     assert facts(diff_schema(narrow, soul)) == [("storage", INFO, "x", "int32", "int64")]
+
+
+def test_a_soul_says_whether_a_nan_is_a_null() -> None:
+    whole, missing = pa.table({"x": [1.0]}), pa.table({"x": [float("nan")]})
+    for nan_is_null, kinds in ((True, [FindingKind.NULLS]), (False, [])):
+        soul = freeze(whole, str(nan_is_null).lower(), nan_is_null=nan_is_null)
+        assert [one.kind for one in diff_schema(soul, missing).findings] == kinds
+        assert [one.kind for one in diff_schema(missing, soul).findings] == kinds
 
 
 def test_a_column_that_does_not_fit_breaks_on_either_side() -> None:
@@ -313,6 +343,10 @@ def test_a_database_beside_a_table_and_beside_a_soul_with_a_row_order(
     for side in (given, soul, "sql:sales"):
         assert diff_schema(side, "sql:sales", url_env="SHOP_URL").findings == ()
         assert diff_schema("sql:sales", side, url_env="SHOP_URL").findings == ()
+    query = folder / "sales.sql"
+    query.write_text("SELECT id FROM sales", encoding="utf-8")
+    assert diff_schema(given, query, url_env="SHOP_URL").findings == ()
+    assert diff_schema(query, given, url_env="SHOP_URL").findings == ()
     with pytest.raises(ConfigError, match="ICECROWN_DB_URL"):
         diff_schema(given, "sql:sales")
 

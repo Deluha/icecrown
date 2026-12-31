@@ -132,8 +132,8 @@ def test_the_lines_have_a_fixed_order_whatever_that_of_the_findings() -> None:
         "  retyped: t (was integer, now float)\n"
         "  unfit: u\n"
         "  warning: the columns are in another order\n"
-        "  note: s decimal scale was 2, now 1\n"
-        "  note: u does not fit"
+        "  note: u does not fit\n"
+        "  note: s decimal scale was 2, now 1"
     )
 
 
@@ -172,6 +172,21 @@ def test_the_warnings_and_the_notes_are_bounded_apart() -> None:
     assert lines[10] == "  warning: and 2 more"
     assert lines[11] == "  note: c0 decimal scale was 2, now 1"
     assert lines[21] == "  note: and 2 more"
+
+
+def test_the_notes_of_breaking_findings_come_first_in_their_own_order() -> None:
+    findings = [
+        *(make("scale", INFO, column=f"c{n}", before="2", after="1") for n in range(11)),
+        make("unfit", column="u", detail="u does not fit"),
+        make("paired"),
+    ]
+    lines = render("", findings).splitlines()[2:]
+    assert lines[:3] == [
+        "  note: u does not fit",
+        "  note: the same values, paired differently across rows",
+        "  note: c0 decimal scale was 2, now 1",
+    ]
+    assert lines[10:] == ["  note: and 3 more"]
 
 
 def test_a_long_name_loses_its_middle() -> None:

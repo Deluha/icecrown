@@ -122,7 +122,8 @@ def render(headline: str, findings: Sequence[Finding]) -> str:
     """Return a report: the headline, a line for each kind of column finding, then the sentences.
 
     A line names at most ten columns, and at most ten warnings and ten notes follow, each with a
-    count of the rest. A name or a sentence of more than 300 characters loses its middle. An
+    count of the rest. The notes of breaking findings come first, so that information never pushes
+    them out of the ten. A name or a sentence of more than 300 characters loses its middle. An
     unprintable character, such as a line break in a column name, is escaped.
     """
     lines = [headline]
@@ -133,10 +134,12 @@ def render(headline: str, findings: Sequence[Finding]) -> str:
             ]
             if names:
                 lines.append(f"  {kind}{mark}: {', '.join(bounded(names))}")
-    said = [(one.severity is Severity.WARNING, sentence(one)) for one in findings]
-    for warns, mark in ((True, "warning"), (False, "note")):
-        texts = [text for warning, text in said if warning is warns and text is not None]
-        lines += [f"  {mark}: {text}" for text in bounded(texts)]
+    said = [(one.severity, text) for one in findings if (text := sentence(one)) is not None]
+    warnings = [text for severity, text in said if severity is Severity.WARNING]
+    notes = [text for severity, text in said if severity is Severity.BREAKING]
+    notes += [text for severity, text in said if severity is Severity.INFO]
+    lines += [f"  warning: {text}" for text in bounded(warnings)]
+    lines += [f"  note: {text}" for text in bounded(notes)]
     # Else a column name could forge a line of the report.
     return "\n".join(printable(line) for line in lines)
 

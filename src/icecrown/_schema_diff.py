@@ -126,10 +126,10 @@ def _soul_of(
     options = default
     if isinstance(other, Soul):
         index = other.options.index if default.index is None else default.index
-        # The order of the rows is no matter of the schema, and a database table has none.
-        options = replace(other.options, row_order=False, index=index)
+        options = replace(other.options, index=index)
     request = Request(
         schema=options.schema,
+        # The order of the rows is no matter of the schema, and a database table has none.
         row_order=False,
         url_env=url_env if isinstance(side, (str, os.PathLike)) else None,
     )
