@@ -31,7 +31,7 @@ from icecrown import (
 from icecrown._soul import CaptureOptions
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
     from pathlib import Path
 
 NAN = float("nan")
@@ -574,6 +574,52 @@ def test_a_diff_cannot_be_changed() -> None:
     found: Any = diff(ORDERS, ORDERS)
     with pytest.raises(FrozenInstanceError):
         found.rows_added = 1
+
+
+# --- Memory -------------------------------------------------------------------------------------
+
+# Never empty again: a pool that is freed before a buffer that came from it crashes the interpreter.
+POOLS: list[pa.MemoryPool] = []
+
+
+@pytest.fixture
+def pool() -> Iterator[pa.MemoryPool]:
+    """Count what pyarrow allocates during a test, whatever else the process holds."""
+    usual = pa.default_memory_pool()
+    counting = pa.proxy_memory_pool(usual)
+    POOLS.append(counting)
+    yield counting
+    pa.set_memory_pool(usual)
+
+
+def wide(changed: range) -> pa.Table:
+    """Return 50,000 rows by 50 columns in five chunks, with other values in some of the rows."""
+    rows, chunk = 50_000, 10_000
+    chunks = []
+    for start in range(0, rows, chunk):
+        ids = range(start, start + chunk)
+        numbers = [row + 0.5 if row in changed else float(row) for row in ids]
+        floats = pa.array(numbers, pa.float64())
+        strings = pa.array([f"value {number}" for number in numbers], pa.string())
+        columns = {f"c{place}": (floats, strings)[place % 2] for place in range(1, 50)}
+        chunks.append(pa.table({"id": pa.array(ids), **columns}))
+    return pa.concat_tables(chunks)
+
+
+@pytest.mark.parametrize("changed", [range(0, 50_000, 100), range(50_000)], ids=["few", "all"])
+def test_neither_table_is_held_twice(
+    pool: pa.MemoryPool, monkeypatch: pytest.MonkeyPatch, changed: range
+) -> None:
+    # As many batches as 5 million rows have, so that one batch is as small a part of the table.
+    for module in ("_fingerprint", "_value_diff"):
+        monkeypatch.setattr(f"icecrown.{module}._BATCH_ROWS", 655)
+    before, after = wide(range(0)), wide(changed)
+    pa.set_memory_pool(pool)
+    found = diff(before, after, key="id")
+    assert found.rows_changed == len(changed)
+    assert len(found.columns) == 49
+    # Hashes, keys and one column of both sides are held; all columns of one side would be 1.
+    assert pool.max_memory() < 0.6 * before.nbytes
 
 
 # --- Properties ---------------------------------------------------------------------------------
