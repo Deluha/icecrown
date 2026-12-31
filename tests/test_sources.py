@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import datetime as dt
 import os
+import struct
 import subprocess
 import sys
 from decimal import Decimal
@@ -853,3 +854,83 @@ def test_a_damaged_file_is_a_source_error(tmp_path: Path, damage: str) -> None:
         damaged[damage] = whole.replace(encoded, base64.b64encode(broken))
     path.write_bytes(damaged[damage])
     source_error(path)
+
+
+def write_int96(path: Path, moments: list[tuple[int, int]]) -> None:
+    """Write a column of INT96 timestamps, each a day since 1970 and the nanoseconds in it.
+
+    The bytes are set here, because the writer of pyarrow depends on its version.
+    """
+    epoch = 2_440_588  # as a Julian day
+    known = range(1, len(moments) + 1)
+    table = pa.table({"x": pa.array(known, pa.timestamp("ns"))})
+    pq.write_table(
+        table, path, use_deprecated_int96_timestamps=True, use_dictionary=False, compression="none"
+    )
+    content = path.read_bytes()
+    for nanoseconds, (day, rest) in zip(known, moments, strict=True):
+        old = struct.pack("<qI", nanoseconds, epoch)
+        assert content.count(old) == 1
+        content = content.replace(old, struct.pack("<qI", rest, epoch + day))
+    path.write_bytes(content)
+
+
+DAY = 86_400 * 10**9
+
+
+def test_an_int96_timestamp_keeps_its_nanoseconds(tmp_path: Path) -> None:
+    path = tmp_path / "x.parquet"
+    moments = [-(2**63), -(2**63) + 1, -(10**9) - 1, -1, 0, 1, 10**18 + 1, 2**63 - 1]
+    write_int96(path, [divmod(moment, DAY) for moment in moments])
+    column = read_table(path, index=None).column("x")
+    assert column.type == pa.timestamp("ns")
+    assert column.cast(pa.int64()).to_pylist() == moments
+
+
+@pytest.mark.parametrize(
+    "moment",
+    [
+        divmod(2**63, DAY),
+        divmod(-(2**63) - 1, DAY),
+        (2_932_896, 0),  # 9999-12-31
+        (-719_162, 0),  # 0001-01-01
+        (2**31 - 1, 0),
+        # A time before 1970 as pyarrow 22 writes it. Read as it is defined, it is in 2554.
+        (0, -1),
+    ],
+)
+def test_an_int96_timestamp_beyond_nanoseconds_is_refused(
+    tmp_path: Path, moment: tuple[int, int]
+) -> None:
+    path = tmp_path / "x.parquet"
+    write_int96(path, [(0, 0), moment, (1, 1)])
+    with pytest.raises(SourceError, match=r'Column "x" .* INT96 that does not fit') as caught:
+        read_table(path, index=None)
+    assert str(path) in str(caught.value)
+
+
+def test_int96_columns_are_found_by_position(tmp_path: Path) -> None:
+    path = tmp_path / "x.parquet"
+    fits, wraps = dt.datetime(2026, 3, 1), dt.datetime(9999, 12, 31)  # noqa: DTZ001  # INT96 has no zone
+    unit = pa.timestamp("us")
+    arrays = [pa.array([1]), pa.array(["a"]), pa.array([None], unit), pa.array([fits], unit)]
+    for last in (fits, wraps):
+        table = pa.table([*arrays, pa.array([last], unit)], names=["a", "x", "x", "a.b", "z"])
+        pq.write_table(table, path, use_deprecated_int96_timestamps=True)
+        if last is fits:
+            assert read_table(path, index=None).column("a.b").to_pylist() == [pd.Timestamp(fits)]
+        else:
+            with pytest.raises(SourceError, match='"z"'):
+                read_table(path, index=None)
+
+
+def test_a_nested_int96_column_is_refused_by_its_type(tmp_path: Path) -> None:
+    # Its values may have wrapped, so it must not reach a fingerprint.
+    path, store = tmp_path / "x.parquet", tmp_path / "store"
+    late = pa.array([[dt.datetime(9999, 12, 31)]], pa.list_(pa.timestamp("us")))  # noqa: DTZ001
+    pq.write_table(pa.table({"x": late}), path, use_deprecated_int96_timestamps=True)
+    with pytest.raises(UnsupportedDataError, match="nested"):
+        freeze(path, "orders", directory=store)
+    freeze(pa.table({"x": [1]}), "orders", directory=store)
+    with pytest.raises(UnsupportedDataError, match="nested"):
+        verify(path, "orders", directory=store)

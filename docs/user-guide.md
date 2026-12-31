@@ -173,6 +173,10 @@ Only local files are read: a reference with a URI scheme, such as `s3://`, is re
 first. pandas writes an index other than the default one into a Parquet file as a column, so it counts as
 data here; into a CSV file it writes any index, unless told `index=False`.
 
+A Parquet file with timestamps of the legacy type INT96 is refused with a `SourceError` when one of them
+does not fit in nanoseconds, which reach from 1677 to 2262. Versions of pyarrow before 23 also wrote some
+times before 1970 in a form that does not fit. Write the file again with another type of timestamp.
+
 ### CSV files
 
 A CSV file has no types, and none are guessed: every column is text, so `001` stays `001`. Declare the
