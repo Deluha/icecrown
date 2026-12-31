@@ -46,7 +46,7 @@ class Request:
     def __post_init__(self) -> None:
         """Check the name of the variable."""
         if self.url_env is not None:
-            _require_variable_name(self.url_env)
+            require_variable_name(self.url_env)
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,7 +175,12 @@ def missing_file(target: Path) -> SourceError:
     )
 
 
-def _require_variable_name(given: object) -> None:
+def require_variable_name(given: object) -> None:
+    """Refuse what is not the name of an environment variable, without quoting it.
+
+    Raises:
+        OptionError: If it is not a string, or not such a name.
+    """
     remedy = 'Give the name of the variable that holds the URL, such as "ICECROWN_DB_URL".'
     if not isinstance(given, str):
         msg = (

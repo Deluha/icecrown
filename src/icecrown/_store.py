@@ -40,7 +40,7 @@ def baseline_path(directory: Path, name: str) -> Path:
     Raises:
         SnapshotNameError: If the name is not one that the store format allows.
     """
-    _check_name(name)
+    check_name(name)
     # Not an f-string, which writes a member of a string enumeration as something else.
     return directory / "snapshots" / (name + ".json")
 
@@ -55,7 +55,7 @@ def frozen_path(directory: Path, name: str) -> Path:
     Raises:
         SnapshotNameError: If the name is not one that the store format allows.
     """
-    _check_name(name)
+    check_name(name)
     # As in `baseline_path`, not an f-string.
     return directory / "frozen" / (name + ".parquet")
 
@@ -162,7 +162,12 @@ def atomic_write(path: Path) -> Iterator[BinaryIO]:
         raise
 
 
-def _check_name(name: object) -> None:
+def check_name(name: object) -> None:
+    """Refuse a name that the store format does not allow for a snapshot.
+
+    Raises:
+        SnapshotNameError: If the name is not a string, or not one that the format allows.
+    """
     if not isinstance(name, str):
         # By its type: the usual cause is a table given as the name, which would print its cells.
         msg = (

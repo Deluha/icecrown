@@ -236,6 +236,45 @@ in a query file, for example to text. Three things can surprise:
   stored.
 - **Another driver** for the same database can return other types, and then the fingerprint differs.
 
+### The configuration file
+
+`icecrown.toml` declares each snapshot once, for the `icecrown` command. The command is not there yet, and
+`freeze` and `verify` do not read the file.
+
+```toml
+[snapshots.orders]
+source = "exports/orders.csv"
+schema = { order_id = "int64", amount = "decimal128(12, 2)", day = "date32[day]" }
+
+[snapshots.ledger]
+source = "exports/ledger.parquet"
+rounding = { balance = 6 }
+row_order = true          # default false
+column_order = true       # default false
+nan_is_null = false       # default true
+column_fingerprints = false  # default true
+frozen_copy = true        # default false
+
+[snapshots.monthly]
+source = "queries/monthly.sql"
+url_env = "WAREHOUSE_URL"  # default ICECROWN_DB_URL
+```
+
+The name of a snapshot follows `snapshots.`, and stands in quotes when it holds a dot:
+`[snapshots."orders.v2"]`. `source` is a [reference](#references) and the only key that is required; a
+relative path in it starts at the folder of the file. The other keys are [the options of `freeze`](#options),
+with the same defaults:
+
+- `schema` gives each type by the name that pyarrow prints for it, one of the
+  [type names](reference/store-format.md#type-names) of a baseline: a `pyarrow.float64()` is `"double"`.
+- `url_env` is only for a [database](#databases), and names the environment variable. The URL itself never
+  belongs in the file.
+- `index` is not a key, because a reference is never a DataFrame.
+
+The file is the whole declaration: an option that it leaves out has its default, whatever the baseline
+recorded. An unknown key, a value of another type or an invalid name is a `ConfigError` that says where it
+is, such as `snapshots.ledger.rounding.balance`. The baselines are in `.icecrown/`, beside the file.
+
 ### DataFrames
 
 A DataFrame and an Arrow table with the same data and types have the same fingerprints. pandas has no

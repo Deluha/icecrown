@@ -8,13 +8,18 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field, fields
 from typing import NamedTuple, NoReturn, TypeGuard, TypeVar
 
 import pyarrow as pa
 
-from icecrown._errors import BaselineFormatError, DeclaredSchemaError, OptionError
+from icecrown._errors import (
+    BaselineFormatError,
+    DeclaredSchemaError,
+    IcecrownError,
+    OptionError,
+)
 from icecrown._fingerprint import fingerprint
 from icecrown._types import (
     LogicalType,
@@ -32,7 +37,7 @@ _HASH = re.compile(r"[0-9a-f]{64}")
 _LOGICAL_TYPES = frozenset(logical.value for logical in LogicalType)
 _REMEDY = "Restore the file from version control, or freeze the snapshot again."
 _JSON_TYPES = {
-    dict: "an object",
+    dict: "an object with keys and values",
     list: "an array",
     str: "a string",
     bool: "true or false",
@@ -184,7 +189,7 @@ class Soul:
                 another version of it or of the fingerprint specification.
         """
         try:
-            file = _Node(json.loads(text, object_pairs_hook=_unique_keys), "")
+            file = Node(json.loads(text, object_pairs_hook=_unique_keys), "", _invalid)
         except (RecursionError, ValueError) as err:  # the first from a file nested too deeply
             msg = (
                 f"The baseline file is not valid JSON: {err}. The usual cause is a merge conflict "
@@ -196,7 +201,7 @@ class Soul:
         file.require_version(
             "fingerprint_spec", "fingerprint specification", FINGERPRINT_SPEC_VERSION
         )
-        file.refuse_unknown_keys(cls)
+        file.refuse_unknown_keys(_names(cls))
         return cls(
             name=file.child("name").read(str),
             options=_read_options(file.child("options")),
@@ -338,19 +343,22 @@ def _is_places(value: object) -> TypeGuard[int]:
     return type(value) is int and 0 <= value <= _MOST_PLACES
 
 
-# --- Reading a baseline file --------------------------------------------------------------------
+# --- Reading a file -----------------------------------------------------------------------------
 
 
-class _Node(NamedTuple):
-    """A value of a baseline file and its place in it, such as `columns[2].type`."""
+class Node(NamedTuple):
+    """A value of a baseline or configuration file, and its place, such as `columns[2].type`.
+
+    `error` makes the error that says what is wrong at which place of the file.
+    """
 
     value: object
     place: str
+    error: Callable[[str], IcecrownError]
 
     def refuse(self, problem: str) -> NoReturn:
         place = self.place or "the top level"
-        msg = f"The baseline file is invalid: {place} {problem}. {_REMEDY}"
-        raise BaselineFormatError(msg) from None
+        raise self.error(place + " " + problem) from None
 
     def read(self, kind: type[_T]) -> _T:
         # Not isinstance, which takes true for an integer.
@@ -388,21 +396,23 @@ class _Node(NamedTuple):
         except ValueError:
             return self.refuse(f"is {name!r}, which is not a type name or needs a newer pyarrow")
 
-    def children(self) -> dict[str, _Node]:
+    def children(self) -> dict[str, Node]:
         prefix = f"{self.place}." if self.place else ""
-        return {key: _Node(value, prefix + key) for key, value in self.read(dict).items()}
+        return {
+            key: self._replace(value=value, place=prefix + key)
+            for key, value in self.read(dict).items()
+        }
 
-    def child(self, key: str) -> _Node:
+    def child(self, key: str) -> Node:
         children = self.children()
         if key not in children:
             self.refuse(f'lacks the key "{key}"')
         return children[key]
 
-    def refuse_unknown_keys(self, kind: type[Soul | CaptureOptions | Column]) -> None:
-        known = {one.name for one in fields(kind)}
+    def refuse_unknown_keys(self, known: Iterable[str]) -> None:
         for key, node in self.children().items():
             if key not in known:
-                node.refuse("is not a key of the store format")
+                node.refuse("is not a key that this release of Project Icecrown knows")
 
     def require_version(self, key: str, what: str, known: int) -> None:
         version = self.child(key).read(int)
@@ -420,6 +430,14 @@ class _Node(NamedTuple):
             raise BaselineFormatError(msg)
 
 
+def _names(kind: type[Soul | CaptureOptions | Column]) -> set[str]:
+    return {one.name for one in fields(kind)}
+
+
+def _invalid(problem: str) -> BaselineFormatError:
+    return BaselineFormatError(f"The baseline file is invalid: {problem}. {_REMEDY}")
+
+
 def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
     """Build an object of the file, where `json` alone would keep the last of two equal keys."""
     found: dict[str, object] = {}
@@ -434,8 +452,8 @@ def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return found
 
 
-def _read_options(node: _Node) -> CaptureOptions:
-    node.refuse_unknown_keys(CaptureOptions)
+def _read_options(node: Node) -> CaptureOptions:
+    node.refuse_unknown_keys(_names(CaptureOptions))
     schema, index = node.child("schema"), node.child("index")
     rounding = node.child("rounding").children()
     return CaptureOptions(
@@ -450,11 +468,11 @@ def _read_options(node: _Node) -> CaptureOptions:
     )
 
 
-def _read_columns(node: _Node) -> tuple[Column, ...]:
+def _read_columns(node: Node) -> tuple[Column, ...]:
     columns: dict[str, Column] = {}
     for position, value in enumerate(node.read(list)):
-        one = _Node(value, f"{node.place}[{position}]")
-        one.refuse_unknown_keys(Column)
+        one = node._replace(value=value, place=f"{node.place}[{position}]")
+        one.refuse_unknown_keys(_names(Column))
         given = one.children()
         name = one.child("name").read(str)
         if name in columns:

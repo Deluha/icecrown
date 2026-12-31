@@ -25,6 +25,8 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   types that `schema` declares; the SQL source, behind the `sql` extra, which reads a table
   (`"sql:sales.orders"`) or the result of a query file (`"queries/monthly.sql"`) in a transaction that is
   rolled back, with the URL of the database only in an environment variable, `ICECROWN_DB_URL` or the one
-  that the argument `url_env` names; and the exceptions `ConfigError` and `SourceError`.
+  that the argument `url_env` names; the format of
+  [`icecrown.toml`](docs/user-guide.md#the-configuration-file), which declares the snapshots for the
+  command to come; and the exceptions `ConfigError` and `SourceError`.
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main
