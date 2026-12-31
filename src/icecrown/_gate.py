@@ -11,7 +11,7 @@ import pyarrow as pa
 from icecrown._errors import OptionError
 from icecrown._frozen import delete_copy, write_copy
 from icecrown._soul import CaptureOptions, Column, Soul, capture, require_bool
-from icecrown._sources import read_table
+from icecrown._sources import Request, read_table
 from icecrown._store import read_baseline, refuse_existing, write_baseline
 from icecrown._types import LogicalType, logical_type
 
@@ -88,7 +88,7 @@ class VerifyResult:
 
 
 def freeze(  # noqa: PLR0913  # the capture options, by keyword
-    table: pa.Table | pd.DataFrame,
+    table: pa.Table | pd.DataFrame | str | os.PathLike[str],
     name: str,
     *,
     schema: pa.Schema | None = None,
@@ -99,6 +99,7 @@ def freeze(  # noqa: PLR0913  # the capture options, by keyword
     index: bool | None = None,
     column_fingerprints: bool = True,
     frozen_copy: bool = False,
+    url_env: str | None = None,
     directory: str | os.PathLike[str] = ".icecrown",
 ) -> Soul:
     """Freeze a table: record its fingerprints as the baseline of a snapshot.
@@ -106,7 +107,8 @@ def freeze(  # noqa: PLR0913  # the capture options, by keyword
     Nothing is written when anything is refused.
 
     Args:
-        table: The table to freeze.
+        table: The table to freeze, or a reference to it: the path of a Parquet file, relative to
+            the working directory, or `parquet:` and the path when the suffix is another one.
         name: The name of the snapshot, which names its files.
         schema: The Arrow type to convert each named column to before hashing.
         rounding: The number of decimal places, from 0 to 15, of each float column to round.
@@ -114,10 +116,12 @@ def freeze(  # noqa: PLR0913  # the capture options, by keyword
         column_order: Whether the order of the columns counts.
         nan_is_null: Whether a NaN is a missing value.
         index: Whether the index of a DataFrame is data. None drops the default index and refuses
-            any other. It has no effect on an Arrow table.
+            any other. It has no effect on an Arrow table or a reference.
         column_fingerprints: Whether to record a fingerprint of each column, without which `verify`
             cannot name the columns that changed.
         frozen_copy: Whether to keep the values as well, in a Parquet file beside the baseline.
+        url_env: The name of the environment variable that holds the URL of a database, never the
+            URL itself. Only for a reference, and no source of today needs it.
         directory: The store folder, which is created if needed.
 
     Returns:
@@ -127,6 +131,8 @@ def freeze(  # noqa: PLR0913  # the capture options, by keyword
         SnapshotNameError: If the name is not one that the store format allows.
         BaselineExistsError: If the snapshot already has a baseline.
         OptionError: If an option is invalid or does not fit the table.
+        ConfigError: If the reference is malformed or names no known source.
+        SourceError: If the source that the reference names cannot be read.
         UnsupportedDataError: If the table holds something that cannot be fingerprinted.
         DeclaredSchemaError: If a declared type is unsupported, or a column does not fit the type
             declared for it.
@@ -144,7 +150,7 @@ def freeze(  # noqa: PLR0913  # the capture options, by keyword
         nan_is_null=nan_is_null,
         index=index,
     )
-    arrived = read_table(table, index=index)
+    arrived = read_table(table, index=index, request=_request(options, url_env))
     _refuse_absent("schema", options.schema or {}, arrived)
     _refuse_absent("rounding", options.rounding, arrived)
     captured = capture(
@@ -172,7 +178,7 @@ def freeze(  # noqa: PLR0913  # the capture options, by keyword
 
 
 def verify(  # noqa: PLR0913  # the capture options, by keyword
-    table: pa.Table | pd.DataFrame,
+    table: pa.Table | pd.DataFrame | str | os.PathLike[str],
     name: str,
     *,
     schema: pa.Schema | None = None,
@@ -181,6 +187,7 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
     column_order: bool | None = None,
     nan_is_null: bool | None = None,
     index: bool | None = None,
+    url_env: str | None = None,
     directory: str | os.PathLike[str] = ".icecrown",
 ) -> VerifyResult:
     """Compare a table with the baseline of a snapshot.
@@ -189,7 +196,7 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
     to be the recorded one, so that a call which spells its options out cannot disagree unnoticed.
 
     Args:
-        table: The table to verify.
+        table: The table to verify, or a reference to it, as for `freeze`.
         name: The name of the snapshot.
         schema: As for `freeze`; None for the recorded one, as for each option below.
         rounding: As for `freeze`.
@@ -197,6 +204,7 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
         column_order: As for `freeze`.
         nan_is_null: As for `freeze`.
         index: As for `freeze`. It may also be given when `freeze` was not told.
+        url_env: As for `freeze`. A baseline does not record it.
         directory: The store folder.
 
     Returns:
@@ -208,6 +216,8 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
         BaselineFormatError: If the baseline file cannot be read.
         OptionError: If an option is invalid or differs from the recorded one, or if nothing says
             whether the index of a DataFrame is data.
+        ConfigError: If the reference is malformed or names no known source.
+        SourceError: If the source that the reference names cannot be read.
         DeclaredSchemaError: If a declared type is unsupported.
         UnsupportedDataError: If the table holds something that cannot be fingerprinted.
     """
@@ -223,7 +233,7 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
             "index": index,
         },
     )
-    arrived = read_table(table, index=options.index)
+    arrived = read_table(table, index=options.index, request=_request(options, url_env))
     captured = capture(
         arrived,
         name,
@@ -232,6 +242,15 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
         keep_unfit=True,
     )
     return _compare(baseline, captured.soul, captured.unfit, arrived.schema)
+
+
+def _request(options: CaptureOptions, url_env: str | None) -> Request:
+    schema = options.schema
+    return Request(
+        schema=None if schema is None else {name: str(arrow) for name, arrow in schema.items()},
+        row_order=options.row_order,
+        url_env=url_env,
+    )
 
 
 def _declared_types(schema: pa.Schema) -> dict[str, pa.DataType]:

@@ -36,7 +36,7 @@ The fingerprint path — the modules checker C2 guards — is `_types.py`, `_can
 
 ## Data flow
 
-1. **Read.** A source adapter turns a reference (a file, a table, a query) into Arrow record batches.
+1. **Read.** A source adapter turns a reference (a file, a table, a query) into an Arrow table.
 2. **Type.** Each column maps to a logical type; storage width and dictionary encoding drop away.
 3. **Canonicalise.** Each cell becomes a canonical byte form with a type tag and a length prefix.
 4. **Hash.** Cells bind to their column names in sorted-name order and hash into row hashes; row

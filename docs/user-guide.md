@@ -19,7 +19,8 @@ The only runtime dependency is `pyarrow`. DataFrames need the optional extra for
 ## Freeze and verify
 
 `freeze` records the fingerprints of a table as the baseline of a snapshot, and `verify` compares
-another table with it. Both take a `pyarrow.Table` or a `pandas.DataFrame`.
+another table with it. Both take a `pyarrow.Table`, a `pandas.DataFrame` or a
+[reference to a file](#files).
 
 ```python
 import icecrown
@@ -62,11 +63,12 @@ that line yourself.
 | `index` | `None` | Whether the [index of a DataFrame](#dataframes) is data |
 | `column_fingerprints` | `True` | Whether to record a fingerprint of each column, which names the columns that changed |
 | `frozen_copy` | `False` | Whether to keep the values too, in `.icecrown/frozen/`, which [`.gitignore`](#what-to-commit) keeps out of version control; it [holds your data](#what-the-store-reveals) |
+| `url_env` | `None` | For a [reference](#files) to a database, which is planned: the name of the environment variable that holds the URL, never the URL itself. A Parquet file does not need it |
 | `directory` | `".icecrown"` | The store folder |
 
 `verify` uses the options that the baseline recorded, so it needs only the table, the name and the
 `directory`. It accepts the first six as well, and raises an `OptionError` when one differs from the
-recorded value.
+recorded value. A baseline does not record `url_env`.
 
 Rounding does not absorb every small difference: two values that differ only in the last bit can lie on
 either side of a rounding boundary, and then round to different results. With `rounding={"amount": 2}`,
@@ -101,12 +103,13 @@ report above, and these attributes hold its parts:
 A table can drift without a changed column: the same values, paired differently across rows, are
 reported as a note.
 
-Data that cannot be fingerprinted, an invalid option and a missing baseline raise an error that derives
-from `icecrown.IcecrownError`. Three kinds of error do not: a file-system error, such as a missing
-permission or a full disk, stays the `OSError` that Python raised; an argument that Python itself cannot
-use, such as a number or a path with a null character for `directory`, may raise a `TypeError` or a
-`ValueError`; and malformed Arrow data, such as run ends that do not increase, may raise an error of
-pyarrow.
+Data that cannot be fingerprinted, an invalid option, a malformed reference (`ConfigError`), a source
+that cannot be read (`SourceError`) and a missing baseline raise an error that derives from
+`icecrown.IcecrownError`. Three kinds of error do not: a file-system error in the store folder, such as
+a missing permission or a full disk, stays the `OSError` that Python raised; an argument that Python
+itself cannot use, such as a number or a path with a null character for `directory`, may raise a
+`TypeError` or a `ValueError`; and malformed Arrow data, such as run ends that do not increase, may raise
+an error of pyarrow.
 
 ### Refused columns
 
@@ -121,6 +124,27 @@ surprise:
   every instant: `table["paid_at"].cast(pyarrow.timestamp("us", "Europe/Paris"))`, or for a datetime
   column of a DataFrame `frame["paid_at"].dt.tz_convert("Europe/Paris")`. Convert an `object` column with
   `pandas.to_datetime(frame["paid_at"], utc=True)` first.
+
+### Files
+
+A reference is a string or a path that names the data, in place of the table:
+
+```python
+icecrown.freeze("exports/orders.parquet", "orders")
+icecrown.verify("exports/orders.parquet", "orders")
+```
+
+The suffix says how to read the file, in upper or lower case. Where the suffix is another one, put the name
+of the source in front, in a string: `"parquet:exports/orders.dat"`. A relative path starts at the working
+directory.
+
+| Source | Suffix | Reads |
+|---|---|---|
+| `parquet` | `.parquet` | One Parquet file, with every column that it holds |
+
+Only local files are read: a reference with a URI scheme, such as `s3://`, is refused. Download the file
+first. pandas writes an index other than the default one into a Parquet file as a column, so it counts as
+data here.
 
 ### DataFrames
 

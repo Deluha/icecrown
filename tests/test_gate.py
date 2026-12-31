@@ -292,6 +292,7 @@ MAIL = pd.DataFrame({"mail": ["ann@example.org"]})
         ({"index": MAIL}, OptionError),
         ({"column_fingerprints": MAIL}, OptionError),
         ({"frozen_copy": MAIL}, OptionError),
+        ({"url_env": MAIL}, OptionError),
     ],
     ids=lambda given: "-".join(given) if isinstance(given, dict) else "",
 )

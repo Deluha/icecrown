@@ -20,5 +20,8 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   Python API: `freeze`, `verify` and its `VerifyResult`, `Soul` with its `Column` and `CaptureOptions`,
   and the exceptions under `IcecrownError`; the pandas adapter, behind the `pandas` extra; and the
   optional frozen copy of the values. The [user guide](docs/user-guide.md) covers them.
+- Phase 2, Gunship Battle, so far: `freeze` and `verify` take a reference to a Parquet file, such as
+  `"exports/orders.parquet"`, where they take a table; their argument `url_env`, for the SQL source to come;
+  and the exceptions `ConfigError` and `SourceError`.
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main

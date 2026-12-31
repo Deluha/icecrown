@@ -33,5 +33,13 @@ class BaselineNotFoundError(IcecrownError):
     """A snapshot has no baseline."""
 
 
+class ConfigError(IcecrownError):
+    """What names a source, such as its reference, is malformed or incomplete."""
+
+
+class SourceError(IcecrownError):
+    """A source, such as a file, cannot be read."""
+
+
 class FrozenCopyError(IcecrownError):
     """A frozen copy cannot be written, or cannot be trusted when read."""
