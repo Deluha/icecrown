@@ -33,8 +33,7 @@ def path(tmp_path: Path) -> Path:
 
 def read(path: Path, content: str | bytes, **schema: pa.DataType) -> pa.Table:
     path.write_bytes(content.encode() if isinstance(content, str) else content)
-    declared = {name: str(arrow) for name, arrow in schema.items()}
-    request = Request(schema=declared or None, row_order=False, url_env=None)
+    request = Request(schema=schema or None, row_order=False, url_env=None)
     return read_table(path, index=None, request=request)
 
 
@@ -139,6 +138,76 @@ def test_a_ragged_row_is_refused_by_its_number(path: Path, row: str, fields: int
 @pytest.mark.parametrize("content", ["x,y\n1,2\n\n3,4\n", "x,y\n,\n\n", "x,y\r\n1,2\r\n\r\n"])
 def test_a_blank_line_is_refused_when_there_are_more_columns(path: Path, content: str) -> None:
     assert "blank line" in refusal(path, content)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        f'x\n1\n"{HIDDEN}\n3\n',
+        f'x,y\n1,2\n3,"{HIDDEN}\n5,6\n',
+        f'x,y\r\n1,2\r\n3,"{HIDDEN}\r\n5,6\r\n',
+        f'x\n"{HIDDEN}',
+        f'x\n"say ""{HIDDEN}""\n2\n',
+        'x\n"',
+        'x\n"""',
+        'x,y\n,"',
+        # With an even number of quotes, because one is literal.
+        f'x\na"b\n"{HIDDEN}\n3\n',
+    ],
+)
+def test_a_quote_that_is_still_open_at_the_end_is_refused(path: Path, content: str) -> None:
+    assert "ends inside a quoted value" in refusal(path, content)
+
+
+@pytest.mark.parametrize("content", ['"x\n1\n', 'x,"y\n1,2\n', 'x,"y\r\n1,2\r\n', 'x,y\n"1,2\n'])
+def test_an_open_quote_that_pyarrow_refuses_is_named(path: Path, content: str) -> None:
+    assert "a quote that is never closed" in refusal(path, content)
+
+
+@pytest.mark.parametrize("end", ["", "\n", "\r\n"])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ('a"b', 'a"b'),
+        ('a"', 'a"'),
+        ('"a"', "a"),
+        ('""', ""),
+        ('""""', '"'),
+        ('"a"""', 'a"'),
+        ('"a"b"c', 'ab"c'),
+        ('"\n"', "\n"),
+        ('"\r\n"', "\r\n"),
+    ],
+)
+def test_a_quote_that_is_closed_or_literal_may_come_last(
+    path: Path, field: str, value: str, end: str
+) -> None:
+    assert read(path, f"x\n1\n{field}{end}").to_pydict() == {"x": ["1", value]}
+    assert read(path, f"x,y\n1,2\n3,{field}{end}").to_pydict() == {
+        "x": ["1", "3"],
+        "y": ["2", value],
+    }
+
+
+@given(content=st.text('"\nab', max_size=12))
+def test_an_open_quote_is_found_exactly(
+    tmp_path_factory: pytest.TempPathFactory, content: str
+) -> None:
+    path = tmp_path_factory.mktemp("csv") / "orders.csv"
+    # The state after each character: at the start of a field, inside its quotes, after a quote that
+    # may close them, or in plain text, where a quote is literal.
+    state = "start"
+    for one in content:
+        if state == "quoted":
+            state = "closing" if one == '"' else "quoted"
+        elif one == '"' and state in {"start", "closing"}:
+            state = "quoted"
+        else:
+            state = "start" if one == "\n" else "plain"
+    if state == "quoted":
+        assert "ends inside a quoted value" in refusal(path, f"x\n{content}")
+    else:
+        read(path, f"x\n{content}")
 
 
 def test_a_duplicate_name_is_refused(path: Path) -> None:

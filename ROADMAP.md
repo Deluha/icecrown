@@ -140,10 +140,11 @@ is merged. Kick-off prompt: "Implement Phase N of `ROADMAP.md` following its Run
 2. **Sign-off first.** From Phase 2 to the end of v0.1 the owner delegates the sign-off to the session
    (owner, 2026-12-31): it keeps the accepted defaults, decides the open items itself and records them
    as below, marked "delegated". The owner reviews them in the pull request. Two things stay with the
-   owner: a new runtime dependency or change of scope, and a release. Without that delegation: A sign-off item with a *proposed* or *revised* default is already accepted and is
-   not asked again. Present the remaining items — those with no default, and the concrete form of the
-   accepted ones (signatures, file layouts with sample content, sample output) — to the owner and wait
-   for confirmation before writing code. Record each confirmed decision under the phase, dated, in the
+   owner: a new runtime dependency or change of scope, and a release. Without that delegation, a
+   sign-off item with a *proposed* or *revised* default is already accepted and is not asked again.
+   Present the remaining items — those with no default, and the concrete form of the accepted ones
+   (signatures, file layouts with sample content, sample output) — to the owner and wait for
+   confirmation before writing code. Record each confirmed decision under the phase, dated, in the
    phase's first commit.
 3. **Implement.** One commit per table row, in order, each passing the verify command (from the commit
    of Phase 0 that creates it).

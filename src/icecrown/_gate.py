@@ -152,7 +152,8 @@ def freeze(  # noqa: PLR0913  # the capture options, by keyword
         nan_is_null=nan_is_null,
         index=index,
     )
-    arrived = read_table(table, index=index, request=_request(options, url_env))
+    request = Request(schema=options.schema, row_order=options.row_order, url_env=url_env)
+    arrived = read_table(table, index=index, request=request)
     _refuse_absent("schema", options.schema or {}, arrived)
     _refuse_absent("rounding", options.rounding, arrived)
     captured = capture(
@@ -236,7 +237,8 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
             "index": index,
         },
     )
-    arrived = read_table(table, index=options.index, request=_request(options, url_env))
+    request = Request(schema=options.schema, row_order=options.row_order, url_env=url_env)
+    arrived = read_table(table, index=options.index, request=request)
     captured = capture(
         arrived,
         name,
@@ -245,15 +247,6 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
         keep_unfit=True,
     )
     return _compare(baseline, captured.soul, captured.unfit, arrived.schema)
-
-
-def _request(options: CaptureOptions, url_env: str | None) -> Request:
-    schema = options.schema
-    return Request(
-        schema=None if schema is None else {name: str(arrow) for name, arrow in schema.items()},
-        row_order=options.row_order,
-        url_env=url_env,
-    )
 
 
 def _declared_types(schema: pa.Schema) -> dict[str, pa.DataType]:

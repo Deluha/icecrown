@@ -30,7 +30,7 @@ class Request:
     """What an adapter may need to know beside its target.
 
     Attributes:
-        schema: The name of the Arrow type declared for each column, or None without any.
+        schema: The Arrow type declared for each column, or None without any.
         row_order: Whether the order of the rows counts.
         url_env: The name of the environment variable that holds the URL of a database, or None
             when the caller did not give one.
@@ -39,7 +39,7 @@ class Request:
         OptionError: If `url_env` is not the name of an environment variable.
     """
 
-    schema: Mapping[str, str] | None
+    schema: Mapping[str, pa.DataType] | None
     row_order: bool
     url_env: str | None
 

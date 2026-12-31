@@ -779,7 +779,7 @@ def test_the_adapter_is_told_the_recorded_options(
     schema = pa.schema({"x": pa.decimal128(12, 2)})
     freeze("x.parquet", "orders", schema=schema, row_order=True, **options)
     assert verify("x.parquet", "orders", **options)
-    request = Request(schema={"x": "decimal128(12, 2)"}, row_order=True, url_env="WAREHOUSE_URL")
+    request = Request(schema={"x": pa.decimal128(12, 2)}, row_order=True, url_env="WAREHOUSE_URL")
     assert seen == [(Path("x.parquet"), request)] * 2
 
 

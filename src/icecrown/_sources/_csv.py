@@ -7,6 +7,7 @@ accept more than they should, and some give a wrong value: what they may see is 
 from __future__ import annotations
 
 import decimal
+import io
 from functools import reduce
 from typing import TYPE_CHECKING, BinaryIO
 
@@ -16,9 +17,10 @@ from pyarrow import csv
 
 from icecrown._errors import SourceError
 from icecrown._sources import missing_file
-from icecrown._types import LogicalType, logical_type, type_named
+from icecrown._types import LogicalType, logical_type
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from icecrown._sources import Request
@@ -75,14 +77,14 @@ def read(target: Path, request: Request) -> pa.Table:
         # Without the cause, because the message of pyarrow can quote a row.
         msg = (
             f"{target}: The source cannot be read as a CSV file. The usual cause is text that is "
-            "not UTF-8, a header without a line break after it, or a row longer than "
-            f"{_LONGEST_ROW} MiB. Check the path, or write the file again."
+            "not UTF-8, a quote that is never closed, a header without a line break after it, or "
+            f"a row longer than {_LONGEST_ROW} MiB. Check the path, or write the file again."
         )
         raise SourceError(msg) from None
     for index, name in enumerate(table.column_names):
         if request.schema is not None and name in request.schema:
-            declared = type_named(request.schema[name])
-            table = table.set_column(index, name, _parse(table.column(index), declared))
+            parsed = _parse(table.column(index), request.schema[name])
+            table = table.set_column(index, name, parsed)
     return table
 
 
@@ -118,21 +120,29 @@ def _read_text(target: Path, file: BinaryIO) -> pa.Table:
             strings_can_be_null=False,
         )
 
-        def parse() -> pa.Table:
-            file.seek(0)
+        def parse(source: BinaryIO) -> pa.Table:
+            source.seek(0)
             return csv.read_csv(
-                file,
+                source,
                 read_options=_READ_OPTIONS,
                 parse_options=parsing,
                 convert_options=converting,
             )
 
-        table = parse()
+        table = parse(file)
+        if _ends_in_quotes(file, table, parse):
+            msg = (
+                f"{target}: The file ends inside a quoted value, so the rows after the opening "
+                "quote would become a part of that value. The usual cause is a file that was cut "
+                "short, or a quote at the start of a value that is not quoted. Close the quote, or "
+                "write the file again."
+            )
+            raise SourceError(msg)
         if len(names) > 1 and _has_empty_row(table):
             # pyarrow makes a blank line a row of empty fields, like a line of commas alone. Only
             # the blank one is gone when it skips empty lines.
             parsing.ignore_empty_lines = True
-            if len(parse()) < len(table):
+            if len(parse(file)) < len(table):
                 msg = (
                     f"{target}: The file has a blank line, which is a row with one field, and the "
                     f"header has {len(names)}. Remove the line."
@@ -145,11 +155,34 @@ def _read_text(target: Path, file: BinaryIO) -> pa.Table:
         msg = (
             f"{target}: Row {row.number}, counted with the header, has another number of fields "
             f"({row.actual_columns}) than the header ({row.expected_columns}). The usual cause is "
-            "a comma or a quote in a value that is not quoted, or another delimiter. Correct the "
-            "row, or write the file again."
+            "a comma or a quote in a value that is not quoted, a quote that is never closed, or "
+            "another delimiter. Correct the row, or write the file again."
         )
         raise SourceError(msg) from None
     return table
+
+
+def _ends_in_quotes(file: BinaryIO, table: pa.Table, parse: Callable[[BinaryIO], pa.Table]) -> bool:
+    """Return whether the last quote of a file is still open, which pyarrow accepts."""
+    if not len(table):
+        return False  # pyarrow refuses a header with an open quote
+    last = table.column(table.num_columns - 1)[-1].as_py()
+    # An open value is all that follows its quote. Few other files end like that, so few are read
+    # a second time.
+    tail = ('"' + last.replace('"', '""')).encode()
+    start = file.seek(0, io.SEEK_END) - len(tail)
+    if start < 0:
+        return False
+    file.seek(start)
+    if file.read() != tail:
+        return False
+    # One more quote closes an open value and changes nothing. Anywhere else it is a character more,
+    # or starts a value.
+    file.seek(0)
+    try:
+        return bool(parse(io.BytesIO(file.read() + b'"')).equals(table))
+    except pa.ArrowInvalid:
+        return False
 
 
 def _refuse_duplicates(target: Path, names: list[str]) -> None:

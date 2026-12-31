@@ -21,11 +21,11 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   and the exceptions under `IcecrownError`; the pandas adapter, behind the `pandas` extra; and the
   optional frozen copy of the values. The [user guide](docs/user-guide.md) covers them.
 - Phase 2, Gunship Battle, so far: `freeze` and `verify` take a reference to a Parquet or CSV file, such
-  as `"exports/orders.parquet"`, where they take a table, and parse the columns of a CSV file only to the
-  types that `schema` declares; the SQL source, behind the `sql` extra, which reads a table
-  (`"sql:sales.orders"`) or the result of a query file (`"queries/monthly.sql"`) in a transaction that is
-  rolled back, with the URL of the database only in an environment variable, `ICECROWN_DB_URL` or the one
-  that the argument `url_env` names; the format of
+  as `"exports/orders.parquet"`, where they take a table, parse the columns of a CSV file only to the
+  types that `schema` declares, and refuse one that ends inside a quoted value; the SQL source, behind
+  the `sql` extra, which reads a table (`"sql:sales.orders"`) or the result of a query file
+  (`"queries/monthly.sql"`) in a transaction that is rolled back, with the URL of the database only in an
+  environment variable, `ICECROWN_DB_URL` or the one that the argument `url_env` names; the format of
   [`icecrown.toml`](docs/user-guide.md#the-configuration-file), which declares the snapshots for the
   command to come; and the exceptions `ConfigError` and `SourceError`.
 
