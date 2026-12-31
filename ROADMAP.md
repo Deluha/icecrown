@@ -612,8 +612,9 @@ Decided (owner, 2026-12-31):
   pyarrow.Table` reads the baseline, then the frozen copy with the check that `read_copy` makes, and drops
   the column `icecrown.row_hash`. The copy is always verified. `thaw` writes nothing, changes no format and
   raises only errors that exist: `SnapshotNameError`, `BaselineNotFoundError`, `BaselineFormatError` and
-  `FrozenCopyError`. The docs state what the check cannot notice (a change below the declared rounding, and
-  NaN against null when `nan_is_null` is on) and what a copy does not keep (NOT NULL, and the metadata of
+  `FrozenCopyError`. The docs state what the check cannot notice (a change below the declared rounding, NaN
+  against null when `nan_is_null` is on, the order of the rows unless `row_order` is on, and another time
+  zone or storage type) and what a copy does not keep (NOT NULL, and the metadata of
   the fields and the table). Writing the data back to a source stays later.
 - **One state per period (commit 8).** The guide shows `freeze(table, "orders", frozen_copy=True,
   directory="history/2026-11")`. It warns that a folder that already exists gets no `.gitignore`, so that

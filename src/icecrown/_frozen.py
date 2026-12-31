@@ -36,8 +36,9 @@ def thaw(name: str, *, directory: str | os.PathLike[str] = ".icecrown") -> pa.Ta
     """Thaw a snapshot: return the table that its frozen copy holds.
 
     The copy is always checked against the baseline first. The check notices what a fingerprint
-    covers, so it cannot notice a change that the declared rounding hides, or a NaN in the place of
-    a null when `nan_is_null` is on.
+    covers, so it cannot notice a change that the declared rounding hides, a NaN in the place of a
+    null when `nan_is_null` is on, another order of the rows unless `row_order` is on, or another
+    time zone or storage type of the same values.
 
     The values are those from before rounding. A copy does not keep that a column is NOT NULL or
     the metadata of the columns and the table, and it stores a few types as another one. Nothing is
@@ -48,7 +49,7 @@ def thaw(name: str, *, directory: str | os.PathLike[str] = ".icecrown") -> pa.Ta
         directory: The store folder.
 
     Returns:
-        The table, with its columns and rows in the order in which they were frozen.
+        The table, with its columns and rows in the order of the copy.
 
     Raises:
         SnapshotNameError: If the name is not one that the store format allows.

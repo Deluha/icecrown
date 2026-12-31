@@ -12,6 +12,7 @@ import pyarrow.parquet as pq
 import pytest
 from hypothesis import given
 
+import icecrown
 import strategies
 from icecrown import (
     ConfigError,
@@ -339,7 +340,7 @@ def test_a_database_beside_a_table_and_beside_a_soul_with_a_row_order(
     monkeypatch.setenv("SHOP_URL", f"sqlite:///{path}")
     given = pa.table({"id": [1]})
     # A table of a database has no order of its own, which a schema does not need.
-    soul = freeze(given, "sales", row_order=True)
+    soul = freeze(given, "sales", row_order=True, frozen_copy=True)
     for side in (given, soul, "sql:sales"):
         assert diff_schema(side, "sql:sales", url_env="SHOP_URL").findings == ()
         assert diff_schema("sql:sales", side, url_env="SHOP_URL").findings == ()
@@ -349,6 +350,9 @@ def test_a_database_beside_a_table_and_beside_a_soul_with_a_row_order(
     assert diff_schema(query, given, url_env="SHOP_URL").findings == ()
     with pytest.raises(ConfigError, match="ICECROWN_DB_URL"):
         diff_schema(given, "sql:sales")
+    # The rows do need one.
+    with pytest.raises(OptionError, match="row_order is set, and a table has no order"):
+        icecrown.diff(soul, "sql:sales", key="id", url_env="SHOP_URL")
 
 
 # --- Properties ---------------------------------------------------------------------------------

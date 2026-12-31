@@ -350,8 +350,10 @@ def test_a_rounded_column_that_differs_is_a_finding(
         assert kinds(found) == [(kind, BREAKING)]
         assert counts(found)[:2] == (0, 0)
     if kind is FindingKind.UNFIT:
-        found = diff(after, after, key=key, rounding={"amount": 1}, schema=schema)
-        assert kinds(found) == [(kind, BREAKING)]
+        # On both sides, and on the first alone.
+        for second in (after, ORDERS):
+            found = diff(after, second, key=key, rounding={"amount": 1}, schema=schema)
+            assert kinds(found) == [(kind, BREAKING)]
 
 
 @pytest.mark.parametrize("option", ["schema", "rounding", "key"])

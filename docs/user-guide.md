@@ -333,7 +333,8 @@ diff: equal. 120 rows.
   equals a null unless `nan_is_null` is off.
 - **The limit itself passes.** Integers, decimals and timestamps are compared exactly, and a limit given as a
   float counts as the number that it is written as. Floats are compared as such, so a difference that lies
-  exactly on the limit may go either way: between 1.1 and 1.2 it is a little less than 0.1.
+  exactly on the limit may go either way: between 1.1 and 1.2 it is a little less than 0.1. Two floats
+  further apart than a float can hold, about 1.8e308, never pass.
 - **With `rounding`**, two values are equal when they round to the same number, or when the unrounded values
   are within the tolerance.
 
@@ -348,8 +349,12 @@ orders = icecrown.thaw("orders")
 
 The result is a `pyarrow.Table` with the values from before rounding, and nothing is written. The copy is
 checked against the baseline each time, and a copy that is missing, damaged or of another baseline raises a
-`FrozenCopyError`. The check compares fingerprints, so it cannot notice what a fingerprint leaves out: a
-change that the declared `rounding` hides, or a NaN in the place of a null while `nan_is_null` is on.
+`FrozenCopyError`. The check compares fingerprints, so it cannot notice what a fingerprint leaves out:
+
+- a change that the declared `rounding` hides;
+- a NaN in the place of a null while `nan_is_null` is on;
+- another order of the rows unless `row_order` is on;
+- another time zone or storage type of the same values.
 
 A copy does not keep that a column is NOT NULL, or the metadata of the columns and the table. Some types
 come back as [another one](reference/store-format.md#frozen-copy) with the same values, such as a
@@ -647,7 +652,8 @@ diff: different. 1 row added, 1 row removed, 2 rows changed. 120 rows before, 12
 
 The copy is there when the file declared `frozen_copy = true` at the last `icecrown freeze` or
 `icecrown accept`. Without it the command exits with 2, and there is nothing to compare the rows with:
-`icecrown verify NAME` tells only whether the data matches, and which columns changed. As
+`icecrown verify NAME` tells only whether the data matches, and which columns changed unless
+`column_fingerprints` is off. As
 [`.gitignore`](#what-to-commit) keeps the copy out of version control, a clone or a CI job does not have it
 either.
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import re
+from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -57,7 +58,7 @@ def test_the_sample_of_the_user_guide_declares_what_it_says(tmp_path: Path) -> N
                 ),
                 rounding={},
                 key=("order_id",),
-                tolerances={"amount": Tolerance(absolute=0.01)},
+                tolerances={"amount": Tolerance(absolute=Decimal("0.01"))},
             ),
             Snapshot(
                 name="ledger",
@@ -253,9 +254,21 @@ def test_a_key_and_its_tolerances(tmp_path: Path) -> None:
     (snapshot,) = load(tmp_path, text).snapshots
     assert snapshot.key == ("region", "id")
     assert snapshot.tolerances == {
-        "amount": Tolerance(absolute=1, relative=1e-6),
-        "rate": Tolerance(relative=0.01),
+        "amount": Tolerance(absolute=1, relative=Decimal("1e-6")),
+        "rate": Tolerance(relative=Decimal("0.01")),
     }
+
+
+def test_a_tolerance_keeps_every_digit_that_is_written(tmp_path: Path) -> None:
+    text = f"{KEYED}tolerances = {{ amount = {{ absolute = 0.12345678901234567890 }} }}"
+    (snapshot,) = load(tmp_path, text).snapshots
+    # As a float the limit would be larger, and let a change through.
+    assert snapshot.tolerances["amount"].absolute == Decimal("0.12345678901234567890")
+
+
+def test_a_number_too_large_for_a_decimal_is_refused(tmp_path: Path) -> None:
+    text = f"{KEYED}tolerances = {{ amount = {{ absolute = 1e99999999999999999999 }} }}"
+    assert refusal(tmp_path, text).startswith("The file is not valid TOML")
 
 
 def test_a_database_may_name_its_variable_or_not(tmp_path: Path) -> None:

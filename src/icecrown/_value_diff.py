@@ -90,7 +90,8 @@ class Move:
         before: The value of the first table.
         after: The value of the second table.
         size: The distance between the two numbers, for timestamps in seconds; infinite when one of
-            them is. None for any other type, and when one of them is a null or a NaN.
+            them is, or when a float cannot hold it. None for any other type, and when one of them
+            is a null or a NaN.
     """
 
     key: tuple[pa.Scalar, ...] = field(repr=False)
@@ -216,7 +217,8 @@ def _float_moves(before: pa.Array, after: pa.Array, limits: Tolerance) -> tuple[
         pc.less_equal(sizes, absolute),
         pc.less_equal(sizes, pc.multiply(pc.abs(old), relative)),
     )
-    # The move from or to an infinity is infinite, and so is the relative limit of an infinity.
+    # The move from or to an infinity is infinite, and so is the relative limit of an infinity. A
+    # move too large for a float is treated alike: it never passes, so no change is hidden.
     return sizes, pc.and_(near, pc.is_finite(sizes)).fill_null(fill_value=False)
 
 

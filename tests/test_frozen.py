@@ -563,6 +563,22 @@ def test_what_the_check_of_a_copy_cannot_notice(store: Path) -> None:
         thaw("orders", directory=store)
 
 
+@pytest.mark.parametrize("row_order", [False, True])
+def test_only_a_baseline_with_the_row_order_notices_another_one(
+    store: Path, row_order: bool
+) -> None:
+    turned = ORDERS.take([3, 2, 1, 0])
+    freeze(turned, "orders", row_order=row_order, frozen_copy=True, directory=store)
+    other = frozen_path(store, "orders").read_bytes()
+    accept(ORDERS, "orders", directory=store)
+    frozen_path(store, "orders").write_bytes(other)
+    if row_order:
+        with pytest.raises(FrozenCopyError, match="orders"):
+            thaw("orders", directory=store)
+    else:
+        assert thaw("orders", directory=store)["id"].to_pylist() == [3, 3, 2, 1]
+
+
 @pytest.mark.parametrize("name", ["Orders", "", "con", 1])
 def test_thawing_checks_the_name(store: Path, name: Any) -> None:
     with pytest.raises(SnapshotNameError):
@@ -634,6 +650,22 @@ import icecrown
 assert icecrown.thaw("orders", directory=sys.argv[1]).num_rows == 4
 assert "pandas" not in sys.modules
 """
+
+
+def test_a_file_is_read_without_a_pre_buffer(store: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # It would hold the raw bytes of the file beside the table, which no result shows.
+    freeze(ORDERS, "orders", frozen_copy=True, directory=store)
+    opened: list[object] = []
+    original = pq.ParquetFile
+
+    def spy(*args: Any, **options: Any) -> pq.ParquetFile:
+        opened.append(options.get("pre_buffer"))
+        return original(*args, **options)
+
+    monkeypatch.setattr(pq, "ParquetFile", spy)
+    thaw("orders", directory=store)
+    verify(frozen_path(store, "orders"), "orders", directory=store)
+    assert opened == [False, False]
 
 
 def test_thawing_needs_no_pandas(store: Path) -> None:

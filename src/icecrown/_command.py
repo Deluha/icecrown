@@ -140,9 +140,10 @@ def _diff_snapshot(path: Path, name: str, *, schema_only: bool) -> SchemaDiff | 
     copy = frozen_path(config.directory, name)
     if not copy.exists():
         # `accept` replaces the baseline, so it only helps with the changes that come after it.
+        columns = ", and which columns changed" if has_column_fingerprints(baseline) else ""
         msg = (
             f"{missing_copy(copy, name)} Without one, icecrown verify {name} tells only whether "
-            "the data matches, and which columns changed. To compare the rows from the next change "
+            f"the data matches{columns}. To compare the rows from the next change "
             f"on, declare frozen_copy = true in {path} and make the current data the baseline. "
             f"Run: icecrown accept {name}. To compare the rows of two files or tables without a "
             "baseline, run: icecrown diff BEFORE AFTER"

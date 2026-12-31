@@ -524,6 +524,14 @@ def test_diff_without_a_frozen_copy(run: Any, declared: str) -> None:
     assert run("diff", "orders") == (0, "diff: equal. 2 rows.\n", "")
 
 
+def test_diff_without_a_frozen_copy_or_column_fingerprints(run: Any) -> None:
+    declare(f"{ORDERS}column_fingerprints = false\n")
+    assert run("freeze", "orders")[0] == 0
+    code, _, err = run("diff", "orders")
+    assert code == 2
+    assert "tells only whether the data matches. To compare" in err
+
+
 def test_diff_and_the_other_errors_of_a_snapshot(run: Any) -> None:
     assert run("diff", "gone")[0] == 2
     assert run("diff", "orders")[0] == 3

@@ -10,6 +10,7 @@ import re
 import tomllib
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 import pyarrow as pa
@@ -122,8 +123,13 @@ def _read_toml(path: Path) -> dict[str, object]:
         )
         raise ConfigError(msg) from err
     try:
-        return tomllib.loads(content.decode("utf-8-sig"))  # some editors write a mark
-    except (RecursionError, ValueError) as err:  # the first from a file nested too deeply
+        return tomllib.loads(
+            content.decode("utf-8-sig"),  # some editors write a mark
+            parse_float=Decimal,  # a tolerance is the number that is written, digit by digit
+        )
+    except (ArithmeticError, RecursionError, ValueError) as err:
+        # The first from an exponent too large for a Decimal, the second from a file nested too
+        # deeply.
         position = _POSITION.search(str(err))
     # Outside the handler, and with the position alone: the text of the error, which it would keep
     # as its context, can quote the file, and a URL may have been pasted there.
