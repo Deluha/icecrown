@@ -68,11 +68,12 @@ clone too shallow for the range) exits 2 with the reason instead of a traceback.
 
 ## release_notes.py
 
-Not a checker but a release helper, run by `release.yml`. `release_notes.py <tag>` fails unless the
-tag is `v` plus the version in `pyproject.toml` and `CHANGELOG.md` has a `## [<version>]` entry; a
-pre-release without one (a `.devN` rehearsal) gets the `## [Unreleased]` section. It prints the
-entry, which becomes the GitHub Release notes. Without a tag it checks the current version, as
-`ci-build` does on every pull request. `--is-prerelease` only answers through its exit code.
+Not a checker but a release helper, run by `release.yml`. `release_notes.py <tag>` fails unless the tag
+is `v` plus the version in `pyproject.toml` and `CHANGELOG.md` has a `## [<version>]` entry; a
+pre-release without one (a `.devN` rehearsal) gets the `## [Unreleased]` section. It prints the entry,
+which becomes the GitHub Release notes, with each relative link pointed at the file of the tag. Without
+a tag it checks the current version, as `ci-build` does on every pull request. `--is-prerelease` only
+answers through its exit code.
 
 ## verify.py
 

@@ -20,7 +20,9 @@ The pipeline is `.github/workflows/release.yml` ([qa-and-ci.md](../qa-and-ci.md#
    gate.
 7. The GitHub Release is created from the changelog entry, marked as a pre-release for `aN`, `bN`,
    `rcN` and `.devN` versions, with the distributions attached.
-8. Check the release page and install the published version in a clean environment.
+8. For a final version, `publish the documentation` then puts the site of the tag on GitHub Pages
+   (<https://deluha.github.io/icecrown/>). A pre-release leaves the site as it is.
+9. Check the release page and the site, and install the published version in a clean environment.
 
 ## When a release run fails
 
@@ -38,3 +40,5 @@ code.
   A pending publisher does not reserve the name; the first upload does.
 - In the repository settings, create the environments `testpypi` and `pypi` with the owner as
   required reviewer and deployments limited to `v*` tags.
+- In the repository settings, set the source of GitHub Pages to "GitHub Actions", and allow `v*` tags
+  to deploy to the environment `github-pages`.

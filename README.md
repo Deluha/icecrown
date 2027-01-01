@@ -3,9 +3,9 @@
 **Snapshot testing for tabular data.** Freeze the output of a data pipeline, verify it on every run
 or pull request, and see which columns, rows and values changed.
 
-> **Status: in development.** Nothing is released yet. `freeze`, `verify`, `accept` and `diff` are usable
-> from Python and as the `icecrown` command, and `thaw` from Python. The scope, the build order and each
-> phase's status are in [`ROADMAP.md`](https://github.com/Deluha/icecrown/blob/main/ROADMAP.md).
+> **Status: alpha.** The first release is 0.1.0. Until 1.0, a minor release may change the public API; the
+> [compatibility promise](https://github.com/Deluha/icecrown/blob/main/docs/compatibility.md) says what you
+> can rely on.
 
 ## What it does
 
@@ -73,7 +73,7 @@ The [quick start](https://github.com/Deluha/icecrown/blob/main/docs/quick-start.
 and to break, and the [user guide](https://github.com/Deluha/icecrown/blob/main/docs/user-guide.md)
 has every option, report and exit code.
 
-Installation from PyPI comes with the first release:
+From the first release, 0.1.0, the package is on PyPI:
 
 ```bash
 pip install icecrown

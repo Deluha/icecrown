@@ -57,6 +57,18 @@ def test_a_rehearsal_without_an_entry_gets_unreleased(tmp_path: Path) -> None:
     assert body == "### Added\n\n- Something new."
 
 
+def test_a_relative_link_points_at_the_file_of_the_tag(tmp_path: Path) -> None:
+    changelog = (
+        "## [0.1.0] - 2026-12-01\n\n"
+        "[guide](docs/guide.md#a), [site](https://example.com/), [up](#top)"
+    )
+    body, _ = rn.notes(make_root(tmp_path, "0.1.0", changelog), "v0.1.0")
+    assert body == (
+        "[guide](https://github.com/Deluha/icecrown/blob/v0.1.0/docs/guide.md#a), "
+        "[site](https://example.com/), [up](#top)"
+    )
+
+
 def test_a_release_without_an_entry_fails(tmp_path: Path) -> None:
     body, error = rn.notes(make_root(tmp_path, "0.2.0"), "v0.2.0")
     assert body is None

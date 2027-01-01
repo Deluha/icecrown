@@ -4,7 +4,7 @@ Every command, option and report. The [quick start](quick-start.md) is the short
 
 ## Installation
 
-Nothing is released on PyPI yet. From the first release on:
+From the first release, 0.1.0, the package is on PyPI:
 
 ```bash
 pip install icecrown

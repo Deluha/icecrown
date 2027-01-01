@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 
 PRERELEASE = re.compile(r"(a|b|rc|\.dev)\d+$")
 UNRELEASED = "Unreleased"
+RELATIVE_LINK = re.compile(r"\]\((?!https?://|#)")
+REPOSITORY = "https://github.com/Deluha/icecrown"
 
 
 def package_version(root: Path) -> str:
@@ -58,7 +60,8 @@ def notes(root: Path, tag: str) -> tuple[str | None, str]:
         body = section(changelog, UNRELEASED)
     if body is None:
         return None, f"CHANGELOG.md has no entry for {version}"
-    return body, ""
+    # A GitHub Release does not resolve a relative link, so each one points at the file of the tag.
+    return RELATIVE_LINK.sub(f"]({REPOSITORY}/blob/{tag}/", body), ""
 
 
 def main(argv: Sequence[str] | None = None) -> int:

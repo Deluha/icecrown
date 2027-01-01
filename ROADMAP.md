@@ -128,7 +128,7 @@ Accepted as proposed (owner, 2026-11-25):
 | 4 — Blood Prince Council: row and value diff | Merged | [#16](https://github.com/Deluha/icecrown/pull/16) |
 | 5 — Deathbringer Saurfang: the full gate | Merged | [#17](https://github.com/Deluha/icecrown/pull/17) |
 | 6 — Lady Deathwhisper: reports | Merged | [#18](https://github.com/Deluha/icecrown/pull/18) |
-| 7 — The Lich King: suite and release | Not started | |
+| 7 — The Lich King: suite and release | In review | |
 
 ### Running a phase
 
@@ -1008,6 +1008,9 @@ Decided (delegated, 2027-01-01):
   error. JSON has a new outcome, `error`, and a new field, `error`, with `exit_code` and `message`, null
   in every other result. Both are additions, so its version stays 1.
 - **The flags** stay those of Phase 6, and there is no new Python API.
+- **The documentation site is published by the release workflow**, from the tag and after the GitHub
+  Release, so that it always describes the latest release. A pre-release leaves it as it is, and a push to
+  `main` publishes nothing.
 
 ### After v0.1
 

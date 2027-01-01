@@ -7,6 +7,10 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
 
 ## [Unreleased]
 
+## [0.1.0] - 2027-01-01
+
+The first release.
+
 ### Added
 
 - Phase 0, Light's Hammer: packaging (`src/` layout, `py.typed`, `pyarrow>=18.0.0` as the only
@@ -80,5 +84,8 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   baseline as it is. A file that declares no snapshots is an error.
 - An example project, [`examples/shop/`](examples/shop/README.md): a small pipeline with its committed
   baselines, which a test builds and verifies.
+- On the documentation site, a [quick start](docs/quick-start.md) and a
+  [comparison with related tools](docs/comparison.md).
 
-[Unreleased]: https://github.com/Deluha/icecrown/commits/main
+[Unreleased]: https://github.com/Deluha/icecrown/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Deluha/icecrown/releases/tag/v0.1.0

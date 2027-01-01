@@ -99,7 +99,7 @@ at the top of each workflow.
 | `codeql.yml` | pull request, push to `main`, weekly | CodeQL code scanning (Python and Actions) |
 | `dependency-review.yml` | pull request | Blocks a dependency with a known vulnerability |
 | `scorecard.yml` | push to `main`, weekly | OpenSSF Scorecard |
-| `release.yml` | tag `v*` on a commit of `main` | Build once, attest, TestPyPI then PyPI behind approval gates, GitHub Release |
+| `release.yml` | tag `v*` on a commit of `main` | Build once, attest, TestPyPI then PyPI behind approval gates, GitHub Release, the documentation site on GitHub Pages |
 
 ## Hooks
 
@@ -154,4 +154,5 @@ Applied by the owner in the repository settings; the files are the source of tru
 - **Code owners**: `.github/CODEOWNERS`.
 - **Security**: private vulnerability reporting, Dependabot alerts and code scanning turned on.
 - **Environments**: `testpypi` and `pypi`, each with the owner as required reviewer and deployment
-  restricted to `v*` tags ([releasing.md](workflows/releasing.md)).
+  restricted to `v*` tags; `github-pages`, open to `v*` tags
+  ([releasing.md](workflows/releasing.md)).

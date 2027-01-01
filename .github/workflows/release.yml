@@ -1,7 +1,8 @@
 # Release pipeline. A v* tag on a commit of main builds the distributions once, in a job without an
 # OIDC token; a second job attests them; TestPyPI and then PyPI publish them with trusted
 # publishing, each behind its environment's approval gate; the GitHub Release is created from the
-# changelog. See .claude/skills/project-icecrown-development/references/workflows/releasing.md.
+# changelog; last, and not for a pre-release, GitHub Pages gets the documentation site. See
+# .claude/skills/project-icecrown-development/references/workflows/releasing.md.
 name: release
 
 on:
@@ -129,3 +130,55 @@ jobs:
             prerelease="--prerelease"
           fi
           gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes-file notes.md $prerelease
+
+  docs:
+    name: docs build
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          python-version: "3.15"
+          enable-cache: false
+      - name: Tell a pre-release from a release
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          prerelease=false
+          if python3 tools/release_notes.py "$TAG" --is-prerelease; then
+            prerelease=true
+          fi
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+      - name: Install the package and the docs group
+        run: uv sync --frozen --group docs
+      - name: Build, failing on any warning
+        run: uv run --frozen sphinx-build -W --keep-going -n -b html docs docs/_build/html
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5.0.1
+        with:
+          path: docs/_build/html/
+          retention-days: 30
+
+  pages:
+    name: publish the documentation
+    needs: [docs, github-release]
+    if: needs.docs.outputs.prerelease == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1
+        id: deployment
