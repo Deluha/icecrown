@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 from typing import TYPE_CHECKING
 
-from icecrown._findings import Finding, FindingKind, Severity, render
+from icecrown._findings import Finding, FindingKind, Severity, first_line, render
 from icecrown._messages import counted
 from icecrown._soul import Capture, CaptureOptions, Column, Soul, capture
 from icecrown._sources import (
@@ -56,16 +56,20 @@ class SchemaDiff:
         count of the rest. A name or a sentence of more than 300 characters loses its middle. An
         unprintable character, such as a line break in a column name, is escaped.
         """
-        if not self.findings:
-            return "schema: equal."
-        severities = [finding.severity for finding in self.findings]
-        counts = ", ".join(
-            counted(severities.count(severity), noun)
-            for severity, noun in _NOUNS.items()
-            if severity in severities
-        )
-        outcome = "compatible" if self else "breaking"
-        return render(f"schema: {outcome}. {counts}.", self.findings)
+        return render(first_line("schema", schema_outcome(self)), self.findings)
+
+
+def schema_outcome(found: SchemaDiff) -> tuple[str, ...]:
+    """Return the word for the outcome, then what a report counts, in words."""
+    if not found.findings:
+        return ("equal",)
+    severities = [finding.severity for finding in found.findings]
+    counts = ", ".join(
+        counted(severities.count(severity), noun)
+        for severity, noun in _NOUNS.items()
+        if severity in severities
+    )
+    return "compatible" if found else "breaking", counts
 
 
 def diff_schema(

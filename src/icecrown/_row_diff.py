@@ -18,7 +18,7 @@ import pyarrow.compute as pc
 
 from icecrown._canon import settle
 from icecrown._errors import OptionError, UnsupportedDataError
-from icecrown._findings import Finding, FindingKind, Severity, render
+from icecrown._findings import Finding, FindingKind, Severity, first_line, render
 from icecrown._fingerprint import fingerprint
 from icecrown._frozen import read_copy
 from icecrown._messages import counted
@@ -44,7 +44,7 @@ from icecrown._value_diff import (
 
 if TYPE_CHECKING:
     import os
-    from collections.abc import Collection, Iterable, Mapping
+    from collections.abc import Callable, Collection, Iterable, Mapping
 
     import pandas as pd
 
@@ -118,17 +118,20 @@ class TableDiff:
         count of the rest. A line or a name of more than 300 characters loses its middle. An
         unprintable character, such as a line break in a column name, is escaped.
         """
-        details = row_details(self)
-        if self:
-            headline = f"diff: equal. {counted(self.rows_after, 'row')}."
-            return render(headline, self.findings, details)
-        differ, sizes = row_counts(self)
-        parts = ["diff: different", *([differ] if differ else []), sizes]
-        return render(f"{'. '.join(parts)}.", self.findings, details)
+        details = row_details(self.columns, self.rows_within_tolerance)
+        return render(first_line("diff", table_outcome(self)), self.findings, details)
 
 
 class UnmatchableKeyError(OptionError):
     """A key that is null or not unique in the data, which `verify` reports instead of raising."""
+
+
+def table_outcome(found: TableDiff) -> tuple[str, ...]:
+    """Return the word for the outcome, then what a report counts, in words."""
+    if found:
+        return "equal", counted(found.rows_after, "row")
+    differ, sizes = row_counts(found)
+    return ("different", differ, sizes) if differ else ("different", sizes)
 
 
 def row_counts(found: TableDiff) -> tuple[str, str]:
@@ -141,12 +144,31 @@ def row_counts(found: TableDiff) -> tuple[str, str]:
     return differ, sizes
 
 
-def row_details(found: TableDiff) -> list[str]:
-    """Return the lines of a report on the columns that changed and the rows within tolerance."""
-    details = describe(found.columns)
-    if found.rows_within_tolerance:
-        details.append(f"  within tolerance: {counted(found.rows_within_tolerance, 'row')}")
+def row_details(
+    changes: Sequence[ColumnChange],
+    within_tolerance: int | None,
+    under: Callable[[ColumnChange], Sequence[str]] | None = None,
+) -> list[str]:
+    """Return the lines of a report on the columns that changed and the rows within tolerance.
+
+    Args:
+        changes: What changed in each column.
+        within_tolerance: The number of rows within tolerance, or None when it is unknown.
+        under: As for `describe`.
+    """
+    details = describe(changes, under)
+    if within_tolerance:
+        details.append(f"  within tolerance: {counted(within_tolerance, 'row')}")
     return details
+
+
+def other_findings(
+    findings: Sequence[Finding], changes: Sequence[ColumnChange]
+) -> Sequence[Finding]:
+    """Return the findings that a report of the changed columns does not say already."""
+    if not changes:
+        return findings
+    return [one for one in findings if one.kind is not FindingKind.CHANGED]
 
 
 def diff(  # noqa: PLR0913  # the capture options, by keyword

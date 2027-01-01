@@ -865,6 +865,7 @@ work; these are its decisions, for the owner to review in the pull request.
       id=17: 10.0 -> 14.5
       id=42: 3.0 -> 3.5
     rows added: id=1001
+    added: discount, region
   ```
 
 - **The Markdown report (commit 2)** has a heading, the counts, a table of changed columns and a list of
@@ -886,7 +887,6 @@ work; these are its decisions, for the owner to review in the pull request.
 
   - rows added: `id=1001`
   - added: `discount`, `region`
-  - warning: `amount storage was float, now double`
   ```
 
   The heading names the snapshot if there is one, then the check (`verify`, `diff` or `schema`), then the
@@ -930,7 +930,7 @@ work; these are its decisions, for the owner to review in the pull request.
         "findings": [
           {
             "kind": "added", "severity": "breaking", "column": "discount",
-            "before": null, "after": "int64", "message": null
+            "before": null, "after": "integer", "message": null
           }
         ]
       }

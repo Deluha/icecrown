@@ -132,30 +132,50 @@ def sentence(finding: Finding) -> str | None:
     return None if template is None else template.format(finding)
 
 
-def render(headline: str, findings: Sequence[Finding], details: Sequence[str] = ()) -> str:
-    """Return a report: the headline, a line for each kind of column finding, then the sentences.
+def first_line(title: str, said: Sequence[str]) -> str:
+    """Return the first line of a report: what was compared, the outcome, and the counts."""
+    return f"{title}: {'. '.join(said)}."
 
-    The details are lines that the caller has bounded, and follow the headline.
 
-    A line names at most ten columns, and at most ten warnings and ten notes follow, each with a
-    count of the rest. The notes of breaking findings come first, so that information never pushes
-    them out of the ten. A name or a sentence of more than 300 characters loses its middle. An
-    unprintable character, such as a line break in a column name, is escaped.
-    """
-    lines = [headline, *details]
+def named_columns(findings: Sequence[Finding]) -> list[tuple[str, list[str]]]:
+    """Return the columns that a report only names, each group with its label."""
+    groups = []
     for kind in _COLUMN_KINDS:
         for severity, mark in ((Severity.BREAKING, ""), (Severity.WARNING, " (warning)")):
             names = [
                 _named(one) for one in findings if (one.kind, one.severity) == (kind, severity)
             ]
             if names:
-                lines.append(f"  {kind}{mark}: {', '.join(bounded(names))}")
+                groups.append((f"{kind}{mark}", names))
+    return groups
+
+
+def sentences(findings: Sequence[Finding]) -> list[tuple[str, list[str]]]:
+    """Return the sentences of a report, the warnings and then the notes, with their labels.
+
+    The notes of breaking findings come first, so that information never pushes them out of the ten
+    that a report holds.
+    """
     said = [(one.severity, text) for one in findings if (text := sentence(one)) is not None]
     warnings = [text for severity, text in said if severity is Severity.WARNING]
     notes = [text for severity, text in said if severity is Severity.BREAKING]
     notes += [text for severity, text in said if severity is Severity.INFO]
-    lines += [f"  warning: {text}" for text in bounded(warnings)]
-    lines += [f"  note: {text}" for text in bounded(notes)]
+    return [("warning", warnings), ("note", notes)]
+
+
+def render(headline: str, findings: Sequence[Finding], details: Sequence[str] = ()) -> str:
+    """Return a report: the headline, a line for each kind of column finding, then the sentences.
+
+    The details are lines that the caller has bounded, and follow the headline.
+
+    A line names at most ten columns, and at most ten warnings and ten notes follow, each with a
+    count of the rest. A name or a sentence of more than 300 characters loses its middle. An
+    unprintable character, such as a line break in a column name, is escaped.
+    """
+    lines = [headline, *details]
+    lines += [f"  {label}: {', '.join(bounded(names))}" for label, names in named_columns(findings)]
+    for label, texts in sentences(findings):
+        lines += [f"  {label}: {text}" for text in bounded(texts)]
     # Else a column name could forge a line of the report.
     return "\n".join(printable(line) for line in lines)
 

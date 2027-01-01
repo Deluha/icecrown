@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from icecrown._errors import FrozenCopyError, OptionError
-from icecrown._findings import Finding, FindingKind, Severity, render, sentence
+from icecrown._findings import Finding, FindingKind, Severity, first_line, render, sentence
 from icecrown._frozen import delete_copy, read_copy, write_copy
 from icecrown._messages import counted
 from icecrown._options import declared_types, given_options
@@ -16,6 +16,7 @@ from icecrown._row_diff import (
     UnmatchableKeyError,
     compare_rows,
     key_names,
+    other_findings,
     refuse_unusable,
     row_counts,
     row_details,
@@ -133,23 +134,26 @@ class VerifyResult:
         rest. A name or a note of more than 300 characters loses its middle. The attributes hold
         everything. An unprintable character, such as a line break in a column name, is escaped.
         """
-        count, frozen = self.actual.row_count, self.baseline.row_count
-        rows = counted(count, "row")
-        if self.matches:
-            headline = f"{self.baseline.name}: match. {rows}."
-        else:
-            compared = "as in the baseline" if count == frozen else f"{frozen} in the baseline"
-            headline = f"{self.baseline.name}: drift. {rows}, {compared}."
+        first = first_line(self.baseline.name, verify_outcome(self))
         if self.diff is None:
-            return render(headline, self.findings)
-        differ, sizes = row_counts(self.diff)
+            return render(first, self.findings)
+        changes = self.diff.columns
+        details = row_details(changes, self.diff.rows_within_tolerance)
+        return render(first, other_findings(self.findings, changes), details)
+
+
+def verify_outcome(result: VerifyResult) -> tuple[str, ...]:
+    """Return the word for the outcome, then what a report counts, in words."""
+    if result.diff is not None:
+        differ, sizes = row_counts(result.diff)
         if differ:
-            headline = f"{self.baseline.name}: drift. {differ}. {sizes}."
-        findings = self.findings
-        if self.diff.columns:
-            # The lines of the diff name these columns, and say more of them.
-            findings = tuple(one for one in findings if one.kind is not FindingKind.CHANGED)
-        return render(headline, findings, row_details(self.diff))
+            return "drift", differ, sizes
+    count, frozen = result.actual.row_count, result.baseline.row_count
+    rows = counted(count, "row")
+    if result.matches:
+        return "match", rows
+    compared = "as in the baseline" if count == frozen else f"{frozen} in the baseline"
+    return "drift", f"{rows}, {compared}"
 
 
 def freeze(  # noqa: PLR0913  # the capture options, by keyword
