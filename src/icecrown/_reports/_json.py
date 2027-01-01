@@ -47,6 +47,7 @@ def _result(report: Report, *, values: bool) -> dict[str, Any]:
         "snapshot": report.snapshot,
         "outcome": report.outcome,
         "passed": report.passed,
+        "error": asdict(report.error) if report.error else None,
         "key": report.key,
         "rows": asdict(report.rows) if report.rows else None,
         "columns": [_column(change, report.key, values=values) for change in report.columns],

@@ -646,7 +646,7 @@ url_env = "WAREHOUSE_URL"  # default ICECROWN_DB_URL
 The name of a snapshot follows `snapshots.`, and stands in quotes when it holds a dot:
 `[snapshots."orders.v2"]`. `source` is a [reference](#references) and the only key that is required; a
 relative path in it starts at the folder of the file. `key` and `tolerances` are for
-[`icecrown diff NAME`](#diff-from-the-command-line) and `icecrown verify NAME`. The other keys are
+[`icecrown diff NAME`](#diff-from-the-command-line) and `icecrown verify`. The other keys are
 [the options of `freeze`](#options), with the same defaults:
 
 - `schema` gives each type by the name that pyarrow prints for it, one of the
@@ -661,7 +661,7 @@ relative path in it starts at the folder of the file. `key` and `tolerances` are
 - `index` is not a key, because a reference is never a DataFrame.
 
 The file is the whole declaration: an option that it leaves out has its default, whatever the baseline
-recorded. When the two disagree, `icecrown verify NAME` and `icecrown diff NAME` are an error until you
+recorded. When the two disagree, `icecrown verify` and `icecrown diff NAME` are an error until you
 correct the file or run `icecrown accept`. Four keys are not compared, because a baseline does not record
 them: `url_env`, `key` and `tolerances`, whose changes take effect at once, and `frozen_copy`, whose change
 takes effect at the next `icecrown accept`. An unknown key, a value of another type or an invalid name is a
@@ -671,13 +671,14 @@ takes effect at the next `icecrown accept`. An unknown key, a value of another t
 ### The command
 
 `icecrown` does the same from a shell or a CI job, for the snapshots that
-[`icecrown.toml`](#the-configuration-file) declares:
+[`icecrown.toml`](#the-configuration-file) declares. Without the `NAME` in brackets, a command takes
+[all of them](#all-snapshots-at-once):
 
 | Command | Does |
 |---|---|
-| `icecrown freeze NAME` | Records the baseline of a snapshot that has none |
-| `icecrown verify NAME` | Compares the data with the baseline, [within the tolerances](#tolerances-in-verify) that the file declares |
-| `icecrown accept NAME` | Replaces the baseline with one of the current data, and with the options that the file declares now, and says [what moved](#accept-a-change) |
+| `icecrown freeze [NAME]` | Records the baseline of a snapshot that has none |
+| `icecrown verify [NAME]` | Compares the data with the baseline, [within the tolerances](#tolerances-in-verify) that the file declares |
+| `icecrown accept [NAME]` | Replaces the baseline with one of the current data, and with the options that the file declares now, and says [what moved](#accept-a-change) |
 | `icecrown diff NAME` | [Compares the rows](#diff-from-the-command-line) of the frozen copy with those of the source |
 | `icecrown diff BEFORE AFTER` | Compares the rows of two [references](#references) |
 | `icecrown diff --schema NAME` | [Compares the schema](#compare-two-schemas) of the baseline with that of the source |
@@ -724,6 +725,35 @@ is the name of a column.
 Reports go to standard output and errors to standard error. An interactive terminal also shows a banner of
 one line, unless `NO_COLOR` is set or the report there is Markdown or JSON. `python -m icecrown` is the same
 command.
+
+### All snapshots at once
+
+`icecrown verify`, `icecrown freeze` and `icecrown accept` without a name take every snapshot that the file
+declares, in the order of the file:
+
+```console
+$ icecrown verify
+icecrown: error: customers: No baseline for snapshot "customers": there is no file .icecrown/snapshots/customers.json. Freeze it first. Run: icecrown freeze customers
+orders: match. 1200 rows.
+ledger: drift. 1200 rows, as in the baseline.
+  changed: amount
+customers: error, exit code 3.
+3 snapshots: 1 match, 1 drift (ledger), 1 error (customers).
+```
+
+- **Every snapshot runs**, also after one that drifted or ended in an error. The [exit code](#exit-codes) is
+  the highest one that any of them gave.
+- **An error** goes to standard error with the name of its snapshot, before the report and also with `--quiet`.
+  In the [report](#reports) it is a result like the others.
+- **The last line counts the outcomes** when there is more than one snapshot, and names at most ten of those
+  that drifted and ten of those that ended in an error.
+- **`icecrown freeze` leaves a snapshot that has a baseline as it is**, says so, and does not read its source. So
+  after you declare new snapshots, it records only those. With a name, such a snapshot is an error.
+- **`icecrown accept` replaces every baseline.** Look at the report of `icecrown verify` first, or name the
+  snapshot whose change you intend.
+- **A file that is not valid, or declares no snapshots**, is an error before anything runs: a check of nothing
+  must not pass. So is an empty name, such as `"$NAME"` in a shell where that variable is not set.
+- **Ctrl+C** ends the run without a report. What was frozen or accepted until then stays.
 
 ### Diff from the command line
 
@@ -807,12 +837,29 @@ Every name and value that comes from the data is a code span, so none of it can 
 HTML. A Markdown report has at most 60,000 characters, to fit into a comment on GitHub; a longer one loses
 its end, and its last line says so.
 
+**More than one snapshot.** `icecrown verify` without a name writes one report of
+[all snapshots](#all-snapshots-at-once). In Markdown it starts with a summary, which a cut at the end leaves in
+place. The part of each snapshot follows, and that of an error has the exit code and the message:
+
+```markdown
+### 3 snapshots: 1 match, 1 drift, 1 error
+
+| Snapshot | Outcome |
+|---|---|
+| `orders` | match |
+| `ledger` | drift |
+| `customers` | error |
+```
+
 **The file.** With `--output`, one run fills both the log and the file:
 
 - The file is replaced, not appended to. Its folder must exist, and a relative path starts at the working
   directory, also with `--config`.
 - A run that ends in an error writes no report and leaves an older file as it is, unless the writing itself
   fails, for example on a full disk. So look at the [exit code](#exit-codes) before you use the file.
+- Without a name, the error of one snapshot is a result, and the report of
+  [all snapshots](#all-snapshots-at-once) is written. Only an error of the whole run, such as a configuration
+  file that is not valid, leaves the file as it is.
 - `--quiet` silences standard output. The file is still written.
 
 **Values.** Without `--show-values`, no form holds a key or a cell value, but each has the size of the
@@ -850,6 +897,10 @@ orders: drift. 1 row added, 1 row removed, 2 rows changed. 120 rows before, 120 
 | 4 | The source cannot be read, or holds data that cannot be fingerprinted |
 | 5 | An unexpected internal error. Its text is not shown, because it can hold a value; please report it |
 | 130 | Interrupted with Ctrl+C |
+
+A run of [all snapshots](#all-snapshots-at-once) exits with the highest code that any of them gave. So 0 means
+that all of them match, and 1 that all were compared and at least one drifted. A higher code can hide a drift,
+which the report still shows.
 
 A failure while Python starts or imports the package, such as a broken installation of pyarrow, happens
 before the command can catch it, and Python then exits with 1 too. A CI job that must tell drift from a
@@ -914,9 +965,10 @@ def test_report(frostmourne):
 ```
 
 **Unused baselines.** `pytest --icecrown-unused` lists at the end the baselines that no test of the run used,
-without those that [`icecrown.toml`](#the-configuration-file) in the root directory declares. Use it with the
-whole suite: a test that was skipped, left out or not reached, or that crashed its worker, did not use its
-baseline. The flag deletes nothing and does not change the exit code. With `--collect-only` there is no list.
+without those that [`icecrown.toml`](#the-configuration-file) in the root directory declares. It reads no
+other configuration file, so it lists the baselines of a second one too. Use it with the whole suite: a test
+that was skipped, left out or not reached, or that crashed its worker, did not use its baseline. The flag
+deletes nothing and does not change the exit code. With `--collect-only` there is no list.
 
 **Parallel runs.** Both flags work with pytest-xdist, and the output has one report for all workers. Each test
 reports on its own, so a crash, `pytest.exit` or Ctrl+C in a terminal loses at most the tests that were
@@ -942,8 +994,8 @@ unexpected error still shows.
 
 ### In GitHub Actions
 
-This workflow verifies two snapshots on each pull request and writes the [reports](#reports) to the summary of
-the job:
+This workflow verifies [every declared snapshot](#all-snapshots-at-once) on each pull request and writes the
+[report](#reports) to the summary of the job:
 
 ```yaml
 name: Snapshots
@@ -967,19 +1019,16 @@ jobs:
       - run: python build_exports.py  # the step that builds your data
       - name: Verify the snapshots
         run: |
-          icecrown --version
-          code=0
-          for name in orders ledger; do
-            icecrown verify "$name" --format markdown >> "$GITHUB_STEP_SUMMARY" || code=$?
-          done
-          exit "$code"
+          icecrown --version || exit 5
+          icecrown verify --format markdown --output "$GITHUB_STEP_SUMMARY"
 ```
 
-- **Every snapshot is verified**, also after one that failed. The step then exits with the code of the last
-  one that did. An error, such as a missing baseline, is in the log of the step and not in the summary.
-- **`>>` appends**, where `--output` would leave only the last report. For a single snapshot use
-  `icecrown verify orders --format markdown --output "$GITHUB_STEP_SUMMARY"`, which shows the report in the log
-  too. Each step has a summary file of its own, so this removes nothing that another step wrote.
+- **Every snapshot is verified**, also after one that failed, and the step fails unless all of them match.
+  The summary starts with a table of the outcomes. An error, such as a missing baseline, is in the summary
+  too, and in the log of the step.
+- **`--output` replaces the file**, and shows the console report in the log. Each step has a summary file of
+  its own, so this removes nothing that another step wrote. A second `icecrown verify` in the same step would
+  replace the first report: give it a step of its own.
 - **The token can only read.** Nothing in the job writes to the repository, so a baseline changes only in a
   commit that somebody makes after `icecrown accept`.
 - **Pull requests from forks** work for snapshots of files and of data that the run builds. GitHub passes no
@@ -991,15 +1040,18 @@ jobs:
 - **Pin the actions** to a commit if your repository asks for it. The tags above can move.
 
 A database needs the `sql` extra and a [driver](#databases), so for PostgreSQL the install step above becomes
-`pip install "icecrown[sql]" "psycopg[binary]"`. Give the step that verifies the URL from a secret, and only on
-branches of your own repository. `!cancelled()` runs it also when the step before it found drift:
+`pip install "icecrown[sql]" "psycopg[binary]"`. The step above verifies all that
+`icecrown.toml` declares, and has no URL. So declare the snapshots of the database in a second file beside
+it, such as `warehouse.toml`. Both files share the store folder, so no name may be in both. Verify the second
+file in a step of its own, with the URL from a secret, and only on branches of your own repository.
+`!cancelled()` runs it also when the step before it found drift:
 
 ```yaml
-      - name: Verify the snapshot of the database
+      - name: Verify the snapshots of the database
         if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
         env:
           ICECROWN_DB_URL: ${{ secrets.ICECROWN_DB_URL }}
-        run: icecrown verify monthly
+        run: icecrown verify --config warehouse.toml
 ```
 
 Pull requests of Dependabot do not get these secrets either, and the step fails there. Store the URL as a

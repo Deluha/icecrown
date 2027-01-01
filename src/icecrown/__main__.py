@@ -27,6 +27,7 @@ from icecrown._command import (
     run_status,
 )
 from icecrown._messages import banner, fail, printable, show, without_urls
+from icecrown._suite import run_suite
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -74,6 +75,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "diff":
             rows = row_options(args)
             outcome = run_diff(args.config, args.before, args.after, rows, strict=args.strict)
+        elif args.name is None:  # an empty one, as of an unset variable, is a name
+            outcome = run_suite(args.command, args.config)
         else:
             outcome = run_gate(args.command, args.config, args.name)
         deliver(outcome, args.format, args.output, values=args.show_values, quiet=args.quiet)
@@ -109,7 +112,12 @@ def _parser() -> argparse.ArgumentParser:
     for name, text in _HELP.items():
         command = commands.add_parser(name, help=text, description=text, allow_abbrev=False)
         if name in GATE:
-            command.add_argument("name", metavar="NAME", help="a snapshot that the file declares")
+            command.add_argument(
+                "name",
+                nargs="?",
+                metavar="NAME",
+                help="a snapshot that the file declares; without it, every one of them",
+            )
         if name == "diff":
             _add_diff_arguments(command)
             _add_row_arguments(command)

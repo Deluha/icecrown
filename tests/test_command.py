@@ -52,21 +52,6 @@ def write(text: str, path: str = "orders.csv") -> None:
     Path(path).write_text(text, encoding="utf-8")
 
 
-@pytest.fixture
-def run(capsys: pytest.CaptureFixture[str]) -> Any:
-    """Return a function that runs the command and returns its exit code, output and errors."""
-
-    def call(*arguments: str) -> tuple[int, str, str]:
-        try:
-            code = main(arguments)
-        except SystemExit as stop:  # from argparse
-            code = int(stop.code or 0)
-        out, err = capsys.readouterr()
-        return int(code), out, err
-
-    return call
-
-
 def raising(error: BaseException) -> Any:
     def call(*_: object, **__: object) -> None:
         raise error
@@ -963,7 +948,7 @@ def test_a_file_that_cannot_be_written(run: Any, path: str) -> None:
 
 
 def test_the_error_of_a_write_keeps_no_password() -> None:
-    outcome = _command.Outcome(_command.ExitCode.MATCH, ())
+    outcome = _command.Outcome(_command.ExitCode.MATCH)
     with pytest.raises(_errors.OptionError) as caught:
         _command.deliver(outcome, "console", Path(URL), values=False, quiet=True)
     assert SECRET not in str(caught.value)
@@ -979,7 +964,6 @@ def test_the_error_of_a_write_keeps_no_password() -> None:
     [
         [],
         ["thaw"],
-        ["verify"],
         ["verify", "orders", "more"],
         ["status", "orders"],
         ["verify", "orders", "--conf", "icecrown.toml"],

@@ -73,5 +73,10 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   code span, and `--format json` one for a program, in a [published form](docs/reference/json-report.md),
   version 1. `--output` writes the report to a file and keeps the console report on standard output.
   `--show-values` adds the keys and the cell values of the largest moves, which no report shows otherwise.
+- Phase 7, The Lich King: `icecrown verify`, `icecrown freeze` and `icecrown accept` without a name run
+  [every declared snapshot](docs/user-guide.md#all-snapshots-at-once), with one report and the highest
+  exit code of all. An error of one stops none of the others, and is a result of the report: the JSON form
+  has the outcome `error` and the field `error` for it. `icecrown freeze` leaves a snapshot that has a
+  baseline as it is. A file that declares no snapshots is an error.
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main

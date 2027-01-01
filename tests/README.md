@@ -14,7 +14,7 @@ Every test lives here (hard rule R4). The rules for writing them are in
 | `tests/test_golden.py`, `tests/golden/snapshots/` | Committed baselines that every platform, Python and pyarrow has to reproduce, byte for byte |
 | `tests/postgres/` | The opt-in [PostgreSQL tests](#postgresql) of the SQL source |
 | `tests/benchmarks/` | The opt-in [benchmarks](#benchmarks) of speed and memory, which `pytest` does not collect |
-| `tests/conftest.py` | Shared configuration: the Hypothesis profiles, and the fixtures of the hook tests |
+| `tests/conftest.py` | Shared configuration: the Hypothesis profiles, the fixture that runs the command, and those of the hook tests |
 
 ## Running
 

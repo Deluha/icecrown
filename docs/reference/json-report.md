@@ -24,6 +24,7 @@ A verification of three orders. One came, two have another amount, and there is 
       "snapshot": "orders",
       "outcome": "drift",
       "passed": false,
+      "error": null,
       "key": [
         "id"
       ],
@@ -106,9 +107,9 @@ A verification of three orders. One came, two have another amount, and there is 
 |---|---|---|
 | `schema_version` | integer | The version of this form, now 1 |
 | `icecrown_version` | string | The version of Project Icecrown that wrote the report |
-| `passed` | boolean | Whether every result passed |
+| `passed` | boolean | Whether every result passed, so that the [exit code](../user-guide.md#exit-codes) is 0 |
 | `values_shown` | boolean | Whether the report was asked to show cell values |
-| `results` | array | One object for each [result](#a-result) |
+| `results` | array | One object for each [result](#a-result). Without a name, `icecrown verify` gives one for each declared snapshot, in the order of the file |
 
 ## A result
 
@@ -116,13 +117,26 @@ A verification of three orders. One came, two have another amount, and there is 
 |---|---|---|
 | `check` | string | `verify`, `diff` or `schema` |
 | `snapshot` | string or null | The name of the snapshot; null when two references were compared |
-| `outcome` | string | For `verify` `match` or `drift`, for `diff` `equal` or `different`, for `schema` `equal`, `compatible` or `breaking` |
+| `outcome` | string | For `verify` `match`, `drift` or `error`, for `diff` `equal` or `different`, for `schema` `equal`, `compatible` or `breaking` |
 | `passed` | boolean | Whether the [exit code](../user-guide.md#exit-codes) is 0, so a warning counts under `--strict` |
+| `error` | object or null | The [error](#an-error) that ended the check; null unless `outcome` is `error` |
 | `key` | array of strings | The names of the key columns; empty when no key matched the rows |
-| `rows` | object or null | The [counts of rows](#rows); null for `schema` |
+| `rows` | object or null | The [counts of rows](#rows); null for `schema` and for an error |
 | `columns` | array | One object for each [changed column](#a-changed-column), in the order of the first side; empty when no key matched the rows |
 | `keys` | object or null | The [keys of the rows that differ](#keys) |
 | `findings` | array | One object for each [finding](#a-finding) |
+
+### An error
+
+A run of every snapshot [goes on after an error](../user-guide.md#all-snapshots-at-once) of one. The result of
+that one has no rows, keys, columns or findings, and this object:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `exit_code` | integer | The [exit code](../user-guide.md#exit-codes) for this error |
+| `message` | string | The message that went to standard error, without the name in front; a URL in it is not shown |
+
+A run that names its snapshot writes no report when it ends in an error.
 
 ### Rows
 
@@ -220,4 +234,4 @@ A date or a timestamp outside the years -32767 to 32767, or a time outside one d
 
 `schema_version` rises when a field goes or changes its meaning. It stays when a field is added, or a new
 word in `kind`, `check` or `outcome`, so a program has to ignore a field that it does not know and expect
-other words. The wording of `message` is for people and may change in any release.
+other words. The wording of each `message` is for people and may change in any release.

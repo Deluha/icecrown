@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pyarrow as pa
@@ -11,8 +12,8 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from icecrown import Tolerance, diff, diff_schema, freeze, verify
-from icecrown._reports import Report, as_markdown, report_of
-from icecrown._reports._markdown import _cut
+from icecrown._reports import Report, as_markdown, error_report, report_of
+from icecrown._reports._markdown import _CUT, _SNAPSHOTS_HEAD, _cut
 from icecrown._reports._values import readable
 
 if TYPE_CHECKING:
@@ -129,9 +130,26 @@ def test_a_move_without_a_size_and_one_of_a_time() -> None:
 
 
 def test_reports_follow_each_other() -> None:
-    same = compared(BEFORE, BEFORE)
-    one = as_markdown([same], values=True)
-    assert as_markdown([same, same], values=True) == f"{one}\n\n{one}"
+    freeze(BEFORE, "orders")
+    match, drift = (
+        report_of(verify(table, "orders"), name, passed=table is BEFORE)
+        for name, table in (("a", BEFORE), ("b", AFTER))
+    )
+    error = error_report("c", 3, "No baseline\n@someone `x`")
+    sections = [as_markdown([one], values=True) for one in (drift, error, match, error)]
+    assert sections[1] == ("### `c` verify: error\n\nExit code 3: `` No baseline\\n@someone `x` ``")
+    head = (
+        "### 4 snapshots: 1 match, 1 drift, 2 error\n"
+        "\n"
+        "| Snapshot | Outcome |\n"
+        "|---|---|\n"
+        "| `b` | drift |\n"
+        "| `c` | error |\n"
+        "| `a` | match |\n"
+        "| `c` | error |"
+    )
+    text = as_markdown([drift, error, match, error], values=True)
+    assert text == "\n\n".join([head, *sections])
     assert as_markdown([], values=True) == ""
 
 
@@ -220,18 +238,50 @@ def test_a_table_without_a_row_goes_with_the_cut(beyond: int) -> None:
     assert kept[:-end] in {counts, whole[: whole.index("\n\n- ")]}
 
 
+@pytest.mark.parametrize("beyond", range(1, 50))
+def test_a_summary_without_a_row_loses_its_table(beyond: int) -> None:
+    heading, row = "### 2 snapshots: 2 drift", "| `a` | drift |"
+    table = "\n".join([*_SNAPSHOTS_HEAD, row])
+    filler = "#" * (60_000 - len(f"{heading}\n\n\n\n{_CUT}") - beyond)
+    kept = _cut(f"{filler}{heading}\n\n{table}\n{'x' * 100}").removesuffix(f"\n\n{_CUT}")
+    assert kept.removeprefix(filler) == (
+        f"{heading}\n\n{table}" if beyond >= len(table) else heading
+    )
+
+
 def test_a_report_at_the_limit_is_whole() -> None:
-    filler = "### `` schema: equal\n\n"
-
     def text(last: int) -> str:
-        names = ["x" * 278] * 199 + ["x" * last]
-        reports = [report_of(diff_schema(BEFORE, BEFORE), name, passed=True) for name in names]
-        return as_markdown(reports, values=False)
+        messages = ["x" * 300] * 168 + ["x" * last]
+        return as_markdown([error_report("a", 3, one) for one in messages], values=False)
 
-    fits = 60_000 - 199 * (278 + len(filler)) - len(filler.strip())
+    fits = 1 + 60_000 - len(text(1))
+    assert 1 < fits < 300
     assert len(text(fits)) == 60_000
     assert "ends here" not in text(fits)
     assert "ends here" in text(fits + 1)
+
+
+@pytest.mark.parametrize(("count", "whole"), [(100, True), (1500, False)])
+def test_the_cut_keeps_the_summary(count: int, whole: bool) -> None:
+    drift = compared(BEFORE, AFTER)
+    names = [f"{'n' * 90}{place}" for place in range(count)]
+    reports = [replace(drift, check="verify", snapshot=name, outcome="drift") for name in names]
+    text = as_markdown(
+        [*reports, *[error_report(name, 3, "x" * 300) for name in names]], values=True
+    )
+    lines = text.split("\n")
+    assert len(text) <= 60_000
+    assert lines[:4] == [
+        f"### {2 * count} snapshots: {count} drift, {count} error",
+        "",
+        "| Snapshot | Outcome |",
+        "|---|---|",
+    ]
+    rows = [f"| `{name}` | {word} |" for word in ("drift", "error") for name in names]
+    kept = lines[4 : lines.index("", 4)]
+    assert kept == rows[: len(kept)]
+    assert (len(kept) == len(rows)) is whole
+    assert lines[-2:] == ["", _CUT]
 
 
 # --- No data is markup --------------------------------------------------------------------------

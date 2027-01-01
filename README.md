@@ -62,6 +62,8 @@ icecrown verify orders    # exits with 1 on drift
 icecrown accept orders    # when the change is intended
 ```
 
+Without a name, each of the three takes every declared snapshot.
+
 The options, the parts of the result, the exit codes and the use of DataFrames are in the
 [user guide](https://github.com/Deluha/icecrown/blob/main/docs/user-guide.md).
 

@@ -48,7 +48,7 @@ def verified(after: pa.Table = AFTER, *, rows: bool = True) -> VerifyResult:
 
 
 def console(result: VerifyResult | TableDiff | SchemaDiff, *, values: bool = True) -> str:
-    return as_console(report_of(result, "orders", passed=False), values=values)
+    return as_console([report_of(result, "orders", passed=False)], values=values)
 
 
 # --- The model ----------------------------------------------------------------------------------
@@ -293,7 +293,7 @@ def test_without_values_no_report_makes_a_text_of_one(monkeypatch: pytest.Monkey
     report = report_of(verified(), "orders", passed=False)
     for form in (as_json, as_markdown):
         assert form([report], values=False)
-    assert as_console(report, values=False)
+    assert as_console([report], values=False)
 
 
 def test_an_encoded_column_shows_its_values() -> None:
