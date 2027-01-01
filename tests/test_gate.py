@@ -116,7 +116,7 @@ def test_every_option_is_recorded(store: Path) -> None:
 
 def test_a_frozen_copy_holds_the_values(store: Path) -> None:
     soul = freeze(ORDERS, "orders", frozen_copy=True, directory=store)
-    assert read_copy(store, soul).equals(ORDERS)
+    assert read_copy(store, soul).values.equals(ORDERS)
 
 
 def test_freezing_without_a_copy_deletes_one_that_was_left(store: Path) -> None:
@@ -410,13 +410,13 @@ def test_a_baseline_without_columns_gives_way_to_one_with_column_fingerprints(st
 def test_accept_replaces_the_copy_that_the_store_holds(store: Path) -> None:
     freeze(ORDERS, "orders", frozen_copy=True, directory=store)
     soul = accept(CHANGED, "orders", directory=store)
-    assert read_copy(store, soul).equals(CHANGED)
+    assert read_copy(store, soul).values.equals(CHANGED)
 
 
 def test_accept_writes_a_copy_when_asked(store: Path) -> None:
     freeze(ORDERS, "orders", directory=store)
     soul = accept(CHANGED, "orders", frozen_copy=True, directory=store)
-    assert read_copy(store, soul).equals(CHANGED)
+    assert read_copy(store, soul).values.equals(CHANGED)
 
 
 def test_an_interrupted_accept_pairs_no_baseline_with_another_copy(
@@ -432,7 +432,7 @@ def test_an_interrupted_accept_pairs_no_baseline_with_another_copy(
         read_copy(store, before)
     # The same call again completes what was interrupted.
     soul = accept(CHANGED, "orders", directory=store)
-    assert read_copy(store, soul).equals(CHANGED)
+    assert read_copy(store, soul).values.equals(CHANGED)
 
 
 def test_an_accept_without_a_copy_keeps_the_old_one_until_the_baseline_is_written(
@@ -444,7 +444,7 @@ def test_an_accept_without_a_copy_keeps_the_old_one_until_the_baseline_is_writte
         with pytest.raises(KeyboardInterrupt):
             accept(CHANGED, "orders", frozen_copy=False, directory=store)
     assert read_baseline(store, "orders") == before
-    assert read_copy(store, before).equals(ORDERS)
+    assert read_copy(store, before).values.equals(ORDERS)
 
 
 def test_an_accept_interrupted_before_it_deletes_the_copy(
@@ -460,7 +460,7 @@ def test_an_accept_interrupted_before_it_deletes_the_copy(
     with pytest.raises(FrozenCopyError, match="does not belong to the baseline"):
         read_copy(store, soul)
     # Without the argument, the copy left behind counts as one to keep, and is made to fit.
-    assert read_copy(store, accept(CHANGED, "orders", directory=store)).equals(CHANGED)
+    assert read_copy(store, accept(CHANGED, "orders", directory=store)).values.equals(CHANGED)
     # The same call again completes what was interrupted.
     accept(CHANGED, "orders", frozen_copy=False, directory=store)
     assert not (store / "frozen" / "orders.parquet").exists()

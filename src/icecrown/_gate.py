@@ -12,8 +12,8 @@ from icecrown._errors import OptionError
 from icecrown._findings import Finding, FindingKind, Severity, render, sentence
 from icecrown._frozen import delete_copy, write_copy
 from icecrown._messages import counted
-from icecrown._schema_diff import by_name, compare_schemas
-from icecrown._soul import CaptureOptions, Soul, capture, require_bool
+from icecrown._schema_diff import by_name, comparable_columns, compare_schemas
+from icecrown._soul import CaptureOptions, Column, Soul, capture, require_bool
 from icecrown._sources import Request, read_table
 from icecrown._store import (
     baseline_path,
@@ -244,7 +244,7 @@ def accept(  # noqa: PLR0913  # the capture options, by keyword
     """
     folder = Path(directory)
     baseline = read_baseline(folder, name)
-    given = _given_options(
+    given = given_options(
         schema,
         rounding=rounding,
         row_order=row_order,
@@ -298,12 +298,7 @@ def _record(  # noqa: PLR0913  # what `freeze` and `accept` share, by keyword
     )
     for column in captured.soul.columns:
         if column.name in options.rounding and column.type != LogicalType.FLOAT.value:
-            msg = (
-                f'The option rounding names the column "{column.name}", which is hashed as '
-                f"{column.type}, and only a float can be rounded. Give the option "
-                "without that column, or declare the column as a float in the schema."
-            )
-            raise OptionError(msg)
+            raise not_a_float(column)
     # Without an earlier baseline, a copy that was left goes first, so that a `freeze` that cannot
     # delete it writes no baseline and can be run again. The price is that the copy is gone when the
     # baseline then cannot be written.
@@ -370,7 +365,7 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
     baseline = read_baseline(Path(directory), name)
     options = _agreed_options(
         baseline.options,
-        _given_options(
+        given_options(
             schema,
             rounding=rounding,
             row_order=row_order,
@@ -391,11 +386,20 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
     return _compare(baseline, captured.soul, captured.unfit, arrived.schema)
 
 
-def _given_options(schema: pa.Schema | None, **others: object) -> dict[str, object]:
+def given_options(schema: pa.Schema | None, **others: object) -> dict[str, object]:
     """Return the capture options that a caller gave, without those left at None."""
     types = None if schema is None else _declared_types(schema)
     arguments = {"schema": types, **others}
     return {option: value for option, value in arguments.items() if value is not None}
+
+
+def not_a_float(column: Column) -> OptionError:
+    """Return the error of a call that rounds a column which is not hashed as a float."""
+    return OptionError(
+        f'The option rounding names the column "{column.name}", which is hashed as '
+        f"{column.type}, and only a float can be rounded. Give the option "
+        "without that column, or declare the column as a float in the schema."
+    )
 
 
 def has_column_fingerprints(baseline: Soul) -> bool:
@@ -501,12 +505,7 @@ def _content_findings(baseline: Soul, actual: Soul, unfit: Mapping[str, str]) ->
     """Return the columns whose values changed, or what else explains another content."""
     breaking = Severity.BREAKING
     now = by_name(actual)
-    # An unfit or retyped column is reported as that, whatever its values did.
-    comparable = [
-        column
-        for column in baseline.columns
-        if column.name in now and column.name not in unfit and column.type == now[column.name].type
-    ]
+    comparable = comparable_columns(baseline, actual, unfit)
     findings = [
         Finding(kind=FindingKind.CHANGED, severity=breaking, column=column.name)
         for column in comparable

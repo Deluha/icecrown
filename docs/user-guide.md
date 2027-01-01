@@ -1,7 +1,7 @@
 # User guide
 
 ```{note}
-This guide grows with each phase of the roadmap. It will also cover reading a diff.
+This guide grows with each phase of the roadmap.
 ```
 
 ## Installation
@@ -88,7 +88,7 @@ that line yourself.
 | `nan_is_null` | `True` | Whether a NaN is a missing value |
 | `index` | `None` | Whether the [index of a DataFrame](#dataframes) is data |
 | `column_fingerprints` | `True` | Whether to record a fingerprint of each column, which names the columns that changed |
-| `frozen_copy` | `False` | Whether to keep the values too, in `.icecrown/frozen/`, which [`.gitignore`](#what-to-commit) keeps out of version control; it [holds your data](#what-the-store-reveals) |
+| `frozen_copy` | `False` | Whether to keep the values too, in `.icecrown/frozen/`, which [`.gitignore`](#what-to-commit) keeps out of version control; it [holds your data](#what-the-store-reveals), and [`thaw`](#read-a-frozen-copy) reads it |
 | `url_env` | `None` | For a reference to a [database](#databases): the name of the environment variable that holds the URL, never the URL itself. `None` means `ICECROWN_DB_URL` |
 | `directory` | `".icecrown"` | The store folder |
 
@@ -173,6 +173,15 @@ A dash means that the comparison never reports the kind:
 | `storage` | – | `info` | The column is stored as another Arrow type; not said of a retyped or unfit column | The two Arrow types, such as `int32` and `int64` |
 | `nulls` | – | `info` | The column holds nulls on one side only | `none` and `some`, or the reverse |
 
+A [row diff](#compare-rows) reports the columns as a schema diff does, and three more kinds, each about
+the whole table:
+
+| Kind | Severity | Says |
+|---|---|---|
+| `uncompared` | `breaking` | The rows were not compared; `detail` names the key columns that are the reason, if any |
+| `rows_reordered` | `breaking` | The rows that both sides have are in another order; only beside a soul with `row_order` |
+| `unkeyed` | `info` | Rows differ, and only a key can tell which of them changed |
+
 ### Compare two schemas
 
 `diff_schema` compares the columns of two tables and ignores their values. It needs no baseline and writes
@@ -218,6 +227,180 @@ has as `baseline` and `actual`:
 `index` says whether the [index of a DataFrame](#dataframes) is data. When it is left out, the soul on the
 other side decides. `url_env` names the variable with the URL of a [database](#databases), and is refused
 when neither side is a reference.
+
+### Compare rows
+
+`diff` tells which rows of a table were added, removed and changed, and which of their values. A key says
+which rows belong together: a column, or a list of columns, whose values together identify a row.
+
+```python
+diff = icecrown.diff("exports/main.parquet", "exports/branch.parquet", key="order_id")
+print(diff)
+```
+
+```text
+diff: different. 1 row added, 1 row removed, 2 rows changed. 120 rows before, 120 rows after.
+  changed amount: 2 rows, largest move 4.5
+  changed status: 1 row
+  added (warning): channel
+```
+
+The columns with the most changed rows come first, at most ten of them.
+
+Without a key, rows are only counted, and a changed row counts once on each side:
+
+```text
+diff: different. 3 rows appeared, 3 rows disappeared. 120 rows before, 120 rows after.
+  added (warning): channel
+  note: without a key, rows are only counted; a key tells which rows changed
+```
+
+The columns that both sides have with the same logical type are compared, and the [findings](#findings)
+name the others. A `TableDiff` is true when no row differs and no finding is breaking:
+
+| Attribute | Holds |
+|---|---|
+| `findings` | How the columns differ, and what else is worth knowing |
+| `key` | The names of the key columns |
+| `rows_before`, `rows_after` | The number of rows of each side |
+| `rows_added`, `rows_removed`, `rows_changed` | How many rows differ, or `None` when that is unknown |
+| `rows_within_tolerance` | How many more rows differ, but only within the [tolerances](#tolerances), or `None` |
+| `columns` | A `ColumnChange` for each column with a changed value; empty without a key |
+| `added`, `removed`, `changed` | An Arrow table with the key columns of those rows, or `None` without a key |
+
+A `ColumnChange` has the name of the `column`, the `count` of rows in which it changed, and in `moves` at
+most ten of these changes, the largest first. A `Move` has the values of the `key`, the value `before` and
+`after`, each a pyarrow scalar, and the `size`: the distance between two numbers, or between two timestamps
+in seconds. It is `None` for another type, and where one of the two is a null or a NaN.
+
+The three tables and the moves hold values of your data. The text and the `repr` of a `TableDiff` never do,
+but the size of a move, which both the text and the `repr` of a `Move` give, is derived from two values: a
+move from 0 gives the value away. A string or binary value has the large Arrow type, such as `large_string`.
+
+`rows_changed` and `rows_within_tolerance` are `None` without a key. When a key column is missing on one
+side, or has another type there, or when the two sides share no column, the rows are not compared: the
+counts of differing rows and the three tables are `None`, and the breaking finding `uncompared` says so. A
+key that is null in a row, or that two rows of a side share, raises an `OptionError` with the number of such
+rows.
+
+To compare with a baseline, freeze it with `frozen_copy=True`, because a baseline file holds no rows. Its
+`Soul` as the first side then stands for the [frozen copy](#options) in `directory`:
+
+```python
+result = icecrown.verify(today, "orders")
+if not result:
+    print(icecrown.diff(result.baseline, today, key="order_id"))
+```
+
+The table is captured with the options of the soul, so a change that rounding hides from `verify` is no
+difference here either. `schema`, `rounding` and `nan_is_null` are therefore refused beside a soul. For two
+tables or [references](#references) they apply to both sides, and a [CSV file](#csv-files) needs `schema` to
+be compared as anything but text. `index` and `url_env` work as for `diff_schema`.
+
+From the command line, [`icecrown diff`](#diff-from-the-command-line) does the same.
+
+#### Tolerances
+
+`tolerances` says how far the values of a column may move before they count as changed. It needs a key:
+
+```python
+diff = icecrown.diff(
+    "exports/main.parquet",
+    "exports/branch.parquet",
+    key="order_id",
+    tolerances={
+        "amount": icecrown.Tolerance(absolute=0.01),
+        "rate": icecrown.Tolerance(relative=1e-6),
+    },
+)
+```
+
+```text
+diff: equal. 120 rows.
+  within tolerance: 3 rows
+```
+
+- **A value passes** when it is within the `absolute` *or* the `relative` tolerance. Both are 0 unless given.
+  The relative one is a part of the value before: with 0.01, a value of 200 may move by 2, and one of 0 not
+  at all.
+- **A row is changed** when any of its values is. A row that differs only within the tolerances is no
+  difference, and is counted apart.
+- **Integers, floats, decimals and timestamps** can have a tolerance. For a timestamp `absolute` is in seconds
+  and `relative` is refused. A tolerance for another type, for a key column or for a column that neither side
+  has raises an `OptionError`. A column that has another type on one side only is a finding instead.
+  A column of nulls alone may have a tolerance, whatever it holds on other days.
+- **A null, a NaN and an infinity never pass**, whatever the tolerance. They still equal themselves, and a NaN
+  equals a null unless `nan_is_null` is off.
+- **The limit itself passes.** Integers, decimals and timestamps are compared exactly, and a limit given as a
+  float counts as the number that it is written as. Floats are compared as such, so a difference that lies
+  exactly on the limit may go either way: between 1.1 and 1.2 it is a little less than 0.1. Two floats
+  further apart than a float can hold, about 1.8e308, never pass.
+- **With `rounding`**, two values are equal when they round to the same number, or when the unrounded values
+  are within the tolerance.
+
+### Read a frozen copy
+
+`thaw` returns the table of a [frozen copy](#options), for a snapshot that was frozen with
+`frozen_copy=True`:
+
+```python
+orders = icecrown.thaw("orders")
+```
+
+The result is a `pyarrow.Table` with the values from before rounding, and nothing is written. The copy is
+checked against the baseline each time, and a copy that is missing, damaged or of another baseline raises a
+`FrozenCopyError`. The check compares fingerprints, so it cannot notice what a fingerprint leaves out:
+
+- a change that the declared `rounding` hides;
+- a NaN in the place of a null while `nan_is_null` is on;
+- a -0.0 in the place of a 0.0;
+- another order of the rows unless `row_order` is on;
+- another time zone, decimal scale or storage type of the same values.
+
+A copy does not keep that a column is NOT NULL, or the metadata of the columns and the table. Some types
+come back as [another one](reference/store-format.md#frozen-copy) with the same values, such as a
+dictionary as its values. The thawed table therefore still matches its baseline in `verify`.
+
+### Keeping one state per period
+
+A store folder holds one state of each snapshot. To keep the state of each month, give each month a store
+folder of its own, with a frozen copy:
+
+```python
+icecrown.freeze(november, "orders", frozen_copy=True, directory="history/2026-11")
+icecrown.freeze(december, "orders", frozen_copy=True, directory="history/2026-12")
+```
+
+`thaw` reads one of them, and [`diff`](#compare-rows) compares two:
+
+```python
+before = icecrown.thaw("orders", directory="history/2026-11")
+after = icecrown.thaw("orders", directory="history/2026-12")
+print(icecrown.diff(before, after, key="order_id"))
+```
+
+```text
+diff: different. 1 row added, 1 row changed. 3 rows before, 4 rows after.
+  changed amount: 1 row, largest move 2.5
+```
+
+A thawed table brings no options along, so give `rounding` or `nan_is_null` to `diff` if the comparison needs
+them.
+
+```{warning}
+A frozen copy holds your data. Icecrown writes the `.gitignore` that keeps copies out of version control
+only when it creates the store folder itself. If `history/2026-11` already exists, it gets none, and
+`git add` stages the values. Put the line `frozen/` into `history/.gitignore` once, before the first
+freeze: it covers every period.
+```
+
+- **Icecrown records no time.** The name of the folder is the only thing that says which period a state
+  belongs to, and nothing checks it.
+- **A period is not overwritten by accident**, because `freeze` refuses a snapshot that has a baseline.
+  The check is made before the write, so two simultaneous freezes of one new name can both succeed, and
+  the last one stays. Let one job freeze a period.
+- **Each period is a full copy** of the table. Without `frozen_copy=True` a period is only a baseline, which
+  `verify` can compare with a table, but `thaw` and `diff` cannot read.
 
 ### Refused columns
 
@@ -371,6 +554,8 @@ in a query file, for example to text. Three things can surprise:
 [snapshots.orders]
 source = "exports/orders.csv"
 schema = { order_id = "int64", amount = "decimal128(12, 2)", day = "date32[day]" }
+key = ["order_id"]
+tolerances = { amount = { absolute = 0.01 } }
 
 [snapshots.ledger]
 source = "exports/ledger.parquet"
@@ -388,21 +573,26 @@ url_env = "WAREHOUSE_URL"  # default ICECROWN_DB_URL
 
 The name of a snapshot follows `snapshots.`, and stands in quotes when it holds a dot:
 `[snapshots."orders.v2"]`. `source` is a [reference](#references) and the only key that is required; a
-relative path in it starts at the folder of the file. The other keys are [the options of `freeze`](#options),
-with the same defaults:
+relative path in it starts at the folder of the file. `key` and `tolerances` are for
+[`icecrown diff NAME`](#diff-from-the-command-line) alone. The other keys are
+[the options of `freeze`](#options), with the same defaults:
 
 - `schema` gives each type by the name that pyarrow prints for it, one of the
   [type names](reference/store-format.md#type-names) of a baseline: a `pyarrow.float64()` is `"double"`.
 - `url_env` is only for a [database](#databases), and names the environment variable. The URL itself never
   belongs in the file.
+- `key` lists the columns that [identify a row](#compare-rows), also when there is only one.
+- `tolerances` gives for a column its `absolute` [tolerance](#tolerances), its `relative` one, or both. It
+  needs a `key`. `icecrown verify` applies none of them.
 - `index` is not a key, because a reference is never a DataFrame.
 
 The file is the whole declaration: an option that it leaves out has its default, whatever the baseline
-recorded. When the two disagree, `icecrown verify` and `icecrown diff --schema NAME` are an error until you
-correct the file or run `icecrown accept`. Two keys are not compared, because a baseline does not record
-them: `url_env`, and `frozen_copy`, whose change takes effect at the next `icecrown accept`. An unknown
-key, a value of another type or an invalid name is a `ConfigError` that says where it is, such as
-`snapshots.ledger.rounding.balance`. The baselines are in `.icecrown/`, beside the file.
+recorded. When the two disagree, `icecrown verify NAME` and `icecrown diff NAME` are an error until you
+correct the file or run `icecrown accept`. Four keys are not compared, because a baseline does not record
+them: `url_env`, `key` and `tolerances`, whose changes take effect at once, and `frozen_copy`, whose change
+takes effect at the next `icecrown accept`. An unknown key, a value of another type or an invalid name is a
+`ConfigError` that says where it is, such as `snapshots.ledger.rounding.balance`. The baselines are in
+`.icecrown/`, beside the file.
 
 ### The command
 
@@ -414,6 +604,8 @@ key, a value of another type or an invalid name is a `ConfigError` that says whe
 | `icecrown freeze NAME` | Records the baseline of a snapshot that has none |
 | `icecrown verify NAME` | Compares the data with the baseline |
 | `icecrown accept NAME` | Replaces the baseline with one of the current data, and with the options that the file declares now |
+| `icecrown diff NAME` | [Compares the rows](#diff-from-the-command-line) of the frozen copy with those of the source |
+| `icecrown diff BEFORE AFTER` | Compares the rows of two [references](#references) |
 | `icecrown diff --schema NAME` | [Compares the schema](#compare-two-schemas) of the baseline with that of the source |
 | `icecrown diff --schema BEFORE AFTER` | Compares the schemas of two [references](#references) |
 | `icecrown status` | Lists the declared snapshots and whether each has a baseline, without reading any data |
@@ -433,15 +625,6 @@ orders: accepted. 1200 rows, 3 columns.
   baseline: .icecrown/snapshots/orders.json
 ```
 
-`diff` needs the flag `--schema`. With two references it does not read `icecrown.toml`, which need not
-exist: relative paths start at the working directory, and a database takes its URL from `ICECROWN_DB_URL`.
-
-```console
-$ icecrown diff --schema exports/main.parquet exports/wider.parquet
-schema: compatible. 1 warning.
-  added (warning): channel
-```
-
 All of them but `--version` take these flags, after the name of the command:
 
 - `--config PATH` names the configuration file. The default is `icecrown.toml` in the working directory.
@@ -449,21 +632,73 @@ All of them but `--version` take these flags, after the name of the command:
 - `--quiet`, or `-q`, writes nothing but errors, so drift shows in the exit code alone.
 - `--strict`, of `diff` only, makes a warning exit with 1 too.
 
-Keep the two references of `diff` next to each other: a flag between them can be a usage error.
-
 There is no flag for a URL or a query, because both would end up in the history of the shell and in CI logs.
 An error of the command shows `(a URL, not shown)` in place of anything that looks like a URL, also when it
 is the name of a column.
 Reports go to standard output and errors to standard error. An interactive terminal also shows a banner of
 one line, unless `NO_COLOR` is set. `python -m icecrown` is the same command.
 
+### Diff from the command line
+
+`icecrown diff NAME` [compares the rows](#compare-rows) of a snapshot with those of its frozen copy, by the
+`key` and the `tolerances` that [`icecrown.toml`](#the-configuration-file) declares, and with the options of
+the baseline:
+
+```console
+$ icecrown diff orders
+diff: different. 1 row added, 1 row removed, 2 rows changed. 120 rows before, 120 rows after.
+  changed amount: 2 rows, largest move 12.5
+  within tolerance: 1 row
+```
+
+The copy is there when the file declared `frozen_copy = true` at the last `icecrown freeze` or
+`icecrown accept`. Without it the command exits with 2, and there is nothing to compare the rows with:
+`icecrown verify NAME` tells only whether the data matches, and which columns changed unless
+`column_fingerprints` is off. As [`.gitignore`](#what-to-commit) keeps the copy out of version control, a
+clone or a CI job does not have it either.
+
+`icecrown diff BEFORE AFTER` needs neither a snapshot nor `icecrown.toml`, which it does not read: relative
+paths start at the working directory, and a database takes its URL from `ICECROWN_DB_URL`. Flags take the
+place of the file, and are a usage error with `NAME`:
+
+```console
+$ icecrown diff exports/main.parquet exports/branch.parquet --key order_id --absolute-tolerance amount=0.01
+diff: different. 1 row added, 1 row removed, 2 rows changed. 120 rows before, 120 rows after.
+  changed amount: 2 rows, largest move 12.5
+  within tolerance: 1 row
+```
+
+| Flag | Says |
+|---|---|
+| `--key COLUMN` | A column that identifies a row; repeat it for a key of several columns |
+| `--absolute-tolerance COLUMN=NUMBER` | How far a value of the column may move; see [Tolerances](#tolerances) |
+| `--relative-tolerance COLUMN=NUMBER` | The same, as a part of the value before. With both flags for one column, a value passes when it is within either |
+| `--rounding COLUMN=PLACES` | The decimal places to [round](#options) a float column to, on both sides |
+| `--nan-is-value` | Tells a NaN from a null, as `nan_is_null=False` does |
+
+The flags with a `COLUMN=` can be repeated, once for each column; the last `=` ends the name. There is no
+flag for a schema, so the columns of a [CSV file](#csv-files) are all text here, and cannot be rounded or
+have a tolerance.
+
+With `--schema`, both forms [compare the schemas](#compare-two-schemas) alone. That needs no frozen copy, and
+takes none of the flags in the table:
+
+```console
+$ icecrown diff --schema exports/main.parquet exports/wider.parquet
+schema: compatible. 1 warning.
+  added (warning): channel
+```
+
+Keep the two references next to each other, and put every flag before or after both: a flag between them can
+be a usage error.
+
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | The data matches, or the command did what it was asked to |
-| 1 | Drift; in `diff`, a breaking change, or with `--strict` also a warning |
-| 2 | A mistake in the arguments, in `icecrown.toml` or in an option, an environment variable that is not set, a missing extra or database driver, a baseline that cannot be used, or a file that the system refuses to read or write, such as one in the store folder |
+| 1 | Drift; in `diff`, a row that differs beyond the tolerances or a breaking change, or with `--strict` also a warning |
+| 2 | A mistake in the arguments, in `icecrown.toml` or in an option, an environment variable that is not set, a missing extra or database driver, a baseline that cannot be used, a frozen copy that is missing or cannot be used, or a file that the system refuses to read or write, such as one in the store folder |
 | 3 | The snapshot has no baseline |
 | 4 | The source cannot be read, or holds data that cannot be fingerprinted |
 | 5 | An unexpected internal error. Its text is not shown, because it can hold a value; please report it |

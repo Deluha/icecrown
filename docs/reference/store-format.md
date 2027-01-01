@@ -1,8 +1,8 @@
 # Store format
 
-Version 1. This page defines the folder that `freeze` and `accept` write and `verify` reads. A change to anything
-here is a new store-format version; what that means for an existing baseline is in the
-[compatibility promise](../compatibility.md#the-two-format-versions).
+Version 1. This page defines the folder that `freeze` and `accept` write and `verify`, `diff` and `thaw`
+read. A change to anything here is a new store-format version; what that means for an existing baseline is
+in the [compatibility promise](../compatibility.md#the-two-format-versions).
 
 ## Layout
 

@@ -10,24 +10,29 @@ from icecrown._config import load_config
 from icecrown._errors import (
     BaselineNotFoundError,
     ConfigError,
+    FrozenCopyError,
     IcecrownError,
     OptionError,
     SourceError,
     UnsupportedDataError,
 )
 from icecrown._findings import Severity
+from icecrown._frozen import missing_copy
 from icecrown._gate import accept, freeze, has_column_fingerprints, verify
 from icecrown._messages import bounded, counted, without_urls
+from icecrown._row_diff import diff
 from icecrown._schema_diff import diff_schema
 from icecrown._soul import CaptureOptions
 from icecrown._sources import anchor_reference
-from icecrown._store import baseline_path, read_baseline
+from icecrown._store import baseline_path, frozen_path, read_baseline
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from pathlib import Path
 
     from icecrown._config import Config, Snapshot
+    from icecrown._row_diff import TableDiff
+    from icecrown._schema_diff import SchemaDiff
     from icecrown._soul import Soul
 
 _ISSUES = "https://github.com/Deluha/icecrown/issues"
@@ -96,30 +101,62 @@ def run_gate(command: str, path: Path, name: str) -> Outcome:
     return GATE[command](*_declared(path, name))
 
 
-def run_diff(path: Path, before: str, after: str | None, *, strict: bool) -> Outcome:
-    """Compare the schema of a baseline with that of its source, or the schemas of two references.
+def run_diff(
+    path: Path, before: str, after: str | None, rows: Mapping[str, Any] | None, *, strict: bool
+) -> Outcome:
+    """Compare a baseline with the source of its snapshot, or two references.
 
     Args:
         path: The path of the configuration file, which two references do not need.
         before: The name of a declared snapshot, or the first reference.
         after: The second reference, relative to the working directory like the first, or None to
             compare a snapshot.
+        rows: The options of `diff` for two references; the file declares those of a snapshot. None
+            compares the schemas alone.
         strict: Whether a warning counts as drift too.
 
     Raises:
-        IcecrownError: As `diff_schema` does, and for a snapshot also as `run_gate` does.
+        IcecrownError: As `diff` or `diff_schema` does, and for a snapshot also as `run_gate` does.
     """
+    found: SchemaDiff | TableDiff
     if after is None:
-        config, snapshot = _declared(path, before)
-        baseline = _read_baseline(config, snapshot)
-        _refuse_disagreement(snapshot, baseline)
-        source = anchor_reference(snapshot.source, snapshot.folder)
-        diff = diff_schema(baseline, source, url_env=snapshot.url_env)
+        found = _diff_snapshot(path, before, schema_only=rows is None)
+    elif rows is None:
+        found = diff_schema(before, after)
     else:
-        diff = diff_schema(before, after)
-    warned = any(finding.severity is Severity.WARNING for finding in diff.findings)
-    code = ExitCode.MATCH if diff and not (strict and warned) else ExitCode.DRIFT
-    return Outcome(code, tuple(str(diff).split("\n")))
+        found = diff(before, after, **rows)
+    warned = any(finding.severity is Severity.WARNING for finding in found.findings)
+    code = ExitCode.MATCH if found and not (strict and warned) else ExitCode.DRIFT
+    return Outcome(code, tuple(str(found).split("\n")))
+
+
+def _diff_snapshot(path: Path, name: str, *, schema_only: bool) -> SchemaDiff | TableDiff:
+    config, snapshot = _declared(path, name)
+    baseline = _read_baseline(config, snapshot)
+    _refuse_disagreement(snapshot, baseline)
+    source = anchor_reference(snapshot.source, snapshot.folder)
+    if schema_only:
+        return diff_schema(baseline, source, url_env=snapshot.url_env)
+    copy = frozen_path(config.directory, name)
+    if not copy.exists():
+        # `accept` replaces the baseline, so it only helps with the changes that come after it.
+        columns = ", and which columns changed" if has_column_fingerprints(baseline) else ""
+        msg = (
+            f"{missing_copy(copy, name)} Without one, icecrown verify {name} tells only whether "
+            f"the data matches{columns}. To compare the rows from the next change "
+            f"on, declare frozen_copy = true in {path} and make the current data the baseline. "
+            f"Run: icecrown accept {name}. To compare the rows of two files or tables without a "
+            "baseline, run: icecrown diff BEFORE AFTER"
+        )
+        raise FrozenCopyError(msg)
+    return diff(
+        baseline,
+        source,
+        key=snapshot.key or None,
+        tolerances=snapshot.tolerances,
+        url_env=snapshot.url_env,
+        directory=config.directory,
+    )
 
 
 def _declared(path: Path, name: str) -> tuple[Config, Snapshot]:

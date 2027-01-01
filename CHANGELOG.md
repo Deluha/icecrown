@@ -42,5 +42,16 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   storage type, time zone or decimal scale, or nulls on one side only, is a note. The command does the same
   with `icecrown diff --schema`, for a snapshot and its source or for two references; a breaking change
   exits with 1, and with `--strict` a warning does too.
+- Phase 4, Blood Prince Council: `diff` and its `TableDiff`
+  [compare the rows](docs/user-guide.md#compare-rows) of two tables or references, or of the frozen copy of
+  a soul and a table. With a key they tell which rows were added, removed and changed; without one they
+  count the rows that appeared and disappeared. For each changed column, a `ColumnChange` has the number of
+  rows and the largest changes, each a `Move`. A [`Tolerance`](docs/user-guide.md#tolerances), absolute or
+  relative, says how far the values of an integer, float, decimal or timestamp column may move. The command
+  does the same with [`icecrown diff`](docs/user-guide.md#diff-from-the-command-line), which no longer needs
+  `--schema`: for a snapshot by the new keys `key` and `tolerances` of `icecrown.toml`, and for two references
+  by flags such as `--key`. Rows that differ exit with 1. `thaw`
+  [returns the table of a frozen copy](docs/user-guide.md#read-a-frozen-copy), and the user guide shows how
+  to [keep one state per period](docs/user-guide.md#keeping-one-state-per-period).
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main

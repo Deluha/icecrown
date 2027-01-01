@@ -1,11 +1,11 @@
 # Project Icecrown
 
 **Snapshot testing for tabular data.** Freeze the output of a data pipeline, verify it on every run
-or pull request, and see which columns changed. Naming the rows and values that moved is planned.
+or pull request, and see which columns, rows and values changed.
 
 ```{note}
-Project Icecrown is in development, and nothing is released yet. `freeze`, `verify`,
-`accept` and the schema diff are usable from Python and as the `icecrown` command: see the
+Project Icecrown is in development, and nothing is released yet. `freeze`, `verify`, `accept` and
+`diff` are usable from Python and as the `icecrown` command, and `thaw` from Python: see the
 [user guide](user-guide.md). The plan is in the repository's `ROADMAP.md`.
 ```
 

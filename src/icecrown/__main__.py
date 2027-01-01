@@ -8,6 +8,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from icecrown import __version__
+from icecrown._arguments import (
+    ByColumn,
+    absolute_tolerance,
+    misplaced,
+    places,
+    relative_tolerance,
+    row_options,
+)
 from icecrown._command import GATE, ExitCode, explain, run_diff, run_gate, run_status
 from icecrown._messages import banner, fail, printable, say, show, without_urls
 
@@ -18,7 +26,7 @@ _HELP = {
     "freeze": "record the baseline of a snapshot that has none",
     "verify": "compare the data of a snapshot with its baseline",
     "accept": "replace the baseline of a snapshot with its current data",
-    "diff": "compare the schema of a snapshot with its baseline, or those of two references",
+    "diff": "compare the rows of a snapshot with its frozen copy, or those of two references",
     "status": "list the declared snapshots, and whether each has a baseline",
 }
 _CONFIG = Path("icecrown.toml")
@@ -54,7 +62,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "status":
             outcome = run_status(args.config)
         elif args.command == "diff":
-            outcome = run_diff(args.config, args.before, args.after, strict=args.strict)
+            rows = row_options(args)
+            outcome = run_diff(args.config, args.before, args.after, rows, strict=args.strict)
         else:
             outcome = run_gate(args.command, args.config, args.name)
         if not args.quiet:
@@ -71,9 +80,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = _parser()
     args = parser.parse_args(argv)
-    # The default is this very object, so any other one was given, also one with the same path.
-    if args.command == "diff" and args.after is not None and args.config is not _CONFIG:
-        parser.error("--config goes with the name of a snapshot, not with two references")
+    if args.command == "diff":
+        # The default is this very object, so any other one was given, also one with the same path.
+        problem = misplaced(args, config_given=args.config is not _CONFIG)
+        if problem:
+            parser.error(problem)
     return args
 
 
@@ -90,6 +101,7 @@ def _parser() -> argparse.ArgumentParser:
             command.add_argument("name", metavar="NAME", help="a snapshot that the file declares")
         if name == "diff":
             _add_diff_arguments(command)
+            _add_row_arguments(command)
         command.add_argument(
             "--config",
             type=Path,
@@ -113,10 +125,28 @@ def _add_diff_arguments(command: argparse.ArgumentParser) -> None:
         metavar="AFTER",
         help="the reference that may have changed; without it, the source of the snapshot",
     )
-    command.add_argument(
-        "--schema", action="store_true", required=True, help="compare the schemas (required)"
-    )
+    command.add_argument("--schema", action="store_true", help="compare the schemas alone")
     command.add_argument("--strict", action="store_true", help="exit with 1 on a warning too")
+
+
+def _add_row_arguments(command: argparse.ArgumentParser) -> None:
+    rows = command.add_argument_group(
+        "rows of two references",
+        "For a snapshot, the file declares these. All but --nan-is-value can be repeated.",
+    )
+    rows.add_argument(
+        "--key",
+        action="append",
+        metavar="COLUMN",
+        help="a column that identifies a row, alone or with the others given",
+    )
+    for flag, read, value, text in (
+        ("--absolute-tolerance", absolute_tolerance, "NUMBER", "how far a value may move"),
+        ("--relative-tolerance", relative_tolerance, "NUMBER", "the same, as a part of the value"),
+        ("--rounding", places, "PLACES", "the decimal places to round a float column to"),
+    ):
+        rows.add_argument(flag, action=ByColumn, type=read, metavar=f"COLUMN={value}", help=text)
+    rows.add_argument("--nan-is-value", action="store_true", help="tell a NaN from a null")
 
 
 if __name__ == "__main__":

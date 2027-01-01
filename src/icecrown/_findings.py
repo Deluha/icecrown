@@ -44,6 +44,9 @@ class FindingKind(StrEnum):
         SCALE: The column has another decimal scale.
         STORAGE: The column has the same logical type, and is stored as another Arrow type.
         NULLS: The column holds nulls on one side only.
+        UNCOMPARED: The rows were not compared, because the columns that this needs differ.
+        ROWS_REORDERED: The rows that both sides have are in another order.
+        UNKEYED: Rows differ, and without a key they are only counted.
     """
 
     CHANGED = "changed"
@@ -59,6 +62,9 @@ class FindingKind(StrEnum):
     SCALE = "scale"
     STORAGE = "storage"
     NULLS = "nulls"
+    UNCOMPARED = "uncompared"
+    ROWS_REORDERED = "rows_reordered"
+    UNKEYED = "unkeyed"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -103,6 +109,11 @@ _SENTENCES = {
     FindingKind.TIME_ZONE: "{0.column} time zone was {0.before}, now {0.after}",
     FindingKind.SCALE: "{0.column} decimal scale was {0.before}, now {0.after}",
     FindingKind.STORAGE: "{0.column} storage was {0.before}, now {0.after}",
+    FindingKind.UNCOMPARED: (
+        "the rows were not compared, because no column is on both sides with the same type"
+    ),
+    FindingKind.ROWS_REORDERED: "the rows are in another order",
+    FindingKind.UNKEYED: "without a key, rows are only counted; a key tells which rows changed",
 }
 
 
@@ -118,15 +129,17 @@ def sentence(finding: Finding) -> str | None:
     return None if template is None else template.format(finding)
 
 
-def render(headline: str, findings: Sequence[Finding]) -> str:
+def render(headline: str, findings: Sequence[Finding], details: Sequence[str] = ()) -> str:
     """Return a report: the headline, a line for each kind of column finding, then the sentences.
+
+    The details are lines that the caller has bounded, and follow the headline.
 
     A line names at most ten columns, and at most ten warnings and ten notes follow, each with a
     count of the rest. The notes of breaking findings come first, so that information never pushes
     them out of the ten. A name or a sentence of more than 300 characters loses its middle. An
     unprintable character, such as a line break in a column name, is escaped.
     """
-    lines = [headline]
+    lines = [headline, *details]
     for kind in _COLUMN_KINDS:
         for severity, mark in ((Severity.BREAKING, ""), (Severity.WARNING, " (warning)")):
             names = [

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import inspect
 import re
+from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pyarrow as pa
 import pytest
 
-from icecrown import ConfigError, OptionError, freeze, verify
+from icecrown import ConfigError, OptionError, Tolerance, freeze, verify
 from icecrown._config import Config, Snapshot, load_config
 
 if TYPE_CHECKING:
@@ -20,6 +21,7 @@ GUIDE = Path(__file__).parents[1] / "docs" / "user-guide.md"
 SECRET = "hunter2"  # noqa: S105  # not a password, but what must not be shown
 URL = f"postgresql://user:{SECRET}@host/shop"
 CSV = '[snapshots.orders]\nsource = "orders.csv"\n'
+KEYED = f'{CSV}key = ["id"]\n'
 SQL = '[snapshots.orders]\nsource = "sql:orders"\n'
 
 
@@ -55,6 +57,8 @@ def test_the_sample_of_the_user_guide_declares_what_it_says(tmp_path: Path) -> N
                     {"order_id": pa.int64(), "amount": pa.decimal128(12, 2), "day": pa.date32()}
                 ),
                 rounding={},
+                key=("order_id",),
+                tolerances={"amount": Tolerance(absolute=Decimal("0.01"))},
             ),
             Snapshot(
                 name="ledger",
@@ -195,6 +199,44 @@ def test_the_error_of_the_parser_is_dropped(tmp_path: Path) -> None:
         (f'{SQL}url_env = "{URL}"', "snapshots.orders.url_env: The option url_env is not"),
         (f'{CSV}url_env = "{URL}"', "snapshots.orders.url_env: The option url_env is not"),
         (f'{CSV}url_env = "SHOP"', "snapshots.orders.url_env is given for a source that is not"),
+        (f'{CSV}key = "id"', "snapshots.orders.key must be an array"),
+        (f"{CSV}key = []", "snapshots.orders.key: The option key names no column"),
+        (f'{CSV}key = ["id", 1]', "snapshots.orders.key[1] must be a string"),
+        (f'{CSV}key = ["id", "id"]', "snapshots.orders.key: The option key names a column more"),
+        (f"{KEYED}tolerances = 1", "snapshots.orders.tolerances must be an object"),
+        (f"{KEYED}tolerances = {{ x = 0.1 }}", "snapshots.orders.tolerances.x must be an object"),
+        (
+            f"{KEYED}tolerances = {{ x = {{ abs = 1 }} }}",
+            "snapshots.orders.tolerances.x.abs is not a key",
+        ),
+        (
+            f'{KEYED}tolerances = {{ x = {{ absolute = "{URL}" }} }}',
+            "snapshots.orders.tolerances.x: The absolute tolerance is a str, which is not a number",
+        ),
+        (
+            f"{KEYED}tolerances = {{ x = {{ relative = true }} }}",
+            "snapshots.orders.tolerances.x: The relative tolerance is a bool, which is not",
+        ),
+        (
+            f"{KEYED}tolerances = {{ x = {{ absolute = -1 }} }}",
+            "snapshots.orders.tolerances.x: The absolute tolerance is negative",
+        ),
+        (
+            f"{KEYED}tolerances = {{ x = {{ relative = inf }} }}",
+            "snapshots.orders.tolerances.x: The relative tolerance is not finite",
+        ),
+        (
+            f"{KEYED}tolerances = {{ x = {{ absolute = nan }} }}",
+            "snapshots.orders.tolerances.x: The absolute tolerance is not finite",
+        ),
+        (
+            f"{CSV}tolerances = {{ x = {{ absolute = 1 }} }}",
+            "snapshots.orders.tolerances: The option tolerances is given without a key",
+        ),
+        (
+            f"{KEYED}tolerances = {{ id = {{ absolute = 1 }} }}",
+            "snapshots.orders.tolerances: The option tolerances names the key column 'id'",
+        ),
         (CSV.replace("orders]", "Orders]"), "snapshots.Orders: The snapshot name 'Orders' is not"),
         (CSV.replace("orders.csv", URL), "snapshots.orders.source: The reference has a URI"),
         (CSV.replace(".csv", ".txt"), "snapshots.orders.source: The reference does not end"),
@@ -202,6 +244,32 @@ def test_the_error_of_the_parser_is_dropped(tmp_path: Path) -> None:
 )
 def test_a_mistake_is_refused_with_its_place(tmp_path: Path, text: str, problem: str) -> None:
     assert refusal(tmp_path, text).startswith(problem)
+
+
+def test_a_key_and_its_tolerances(tmp_path: Path) -> None:
+    text = (
+        f'{CSV}key = ["region", "id"]\n[snapshots.orders.tolerances]\n'
+        "amount = { absolute = 1, relative = 1e-6 }\nrate = { relative = 0.01 }\n"
+    )
+    (snapshot,) = load(tmp_path, text).snapshots
+    assert snapshot.key == ("region", "id")
+    assert snapshot.tolerances == {
+        "amount": Tolerance(absolute=1, relative=Decimal("1e-6")),
+        "rate": Tolerance(relative=Decimal("0.01")),
+    }
+
+
+def test_a_tolerance_keeps_every_digit_that_is_written(tmp_path: Path) -> None:
+    text = f"{KEYED}tolerances = {{ amount = {{ absolute = 0.12345678901234567890 }} }}"
+    (snapshot,) = load(tmp_path, text).snapshots
+    # As a float the limit would be larger, and let a change through.
+    assert snapshot.tolerances["amount"].absolute == Decimal("0.12345678901234567890")
+
+
+def test_a_number_too_large_for_a_decimal_is_refused(tmp_path: Path) -> None:
+    text = f"{KEYED}tolerances = {{ amount = {{ absolute = 1e99999999999999999999 }} }}"
+    place = "snapshots.orders.tolerances.amount: "
+    assert refusal(tmp_path, text).startswith(f"{place}The absolute tolerance is not finite")
 
 
 def test_a_database_may_name_its_variable_or_not(tmp_path: Path) -> None:

@@ -13,7 +13,7 @@ Every test lives here (hard rule R4). The rules for writing them are in
 | `tests/strategies.py` | The Hypothesis strategies that more than one test module uses |
 | `tests/test_golden.py`, `tests/golden/snapshots/` | Committed baselines that every platform, Python and pyarrow has to reproduce, byte for byte |
 | `tests/postgres/` | The opt-in [PostgreSQL tests](#postgresql) of the SQL source |
-| `tests/benchmarks/` | The opt-in [benchmark](#benchmark), which `pytest` does not collect |
+| `tests/benchmarks/` | The opt-in [benchmarks](#benchmarks) of speed and memory, which `pytest` does not collect |
 | `tests/conftest.py` | Shared configuration: the Hypothesis profiles, and the fixtures of the hook tests |
 
 ## Running
@@ -48,7 +48,9 @@ uv run --group postgres pytest tests/postgres
 In CI they run in `ci-postgres.yml`, started by hand or by the label `postgres` on a pull request, and never
 as part of the `CI gate`.
 
-## Benchmark
+## Benchmarks
+
+### Speed
 
 ```bash
 uv run python tests/benchmarks/bench_throughput.py    # about half a minute
@@ -68,3 +70,30 @@ Seconds, best and worst of three runs:
 |---|---|---|---|
 | with | 10 | 7.05 to 8.37 | 7.35 to 7.43 |
 | without | 3 | 1.75 to 1.86 | 1.83 to 1.91 |
+
+### Memory
+
+```bash
+uv run python tests/benchmarks/bench_memory.py                   # about 8 minutes, 10 GB of free memory
+uv run python tests/benchmarks/bench_memory.py --rows 500000     # about 1 minute, 1.1 GB
+```
+
+It writes two Parquet files of 5 million rows by 50 columns of mixed types into a temporary folder, about
+1.2 GB each, and a frozen copy of the first. In the second, 1 row in 128 has other values, 1,000 rows are
+gone and 1,000 are new. Each step runs in a process of its own, on Linux or macOS, and the script prints the
+largest resident memory (RSS) of that process. It asserts nothing. The target in
+[ROADMAP.md](../ROADMAP.md) is 8 GB for a diff of this size. The ordinary suite holds a small table to a
+bound instead: `test_neither_table_is_held_twice` in `tests/test_row_diff.py` counts what pyarrow allocates.
+
+Recorded on 2026-12-31 on a shared cloud machine (Linux x86_64, 4 processors, 16 GB) with Python 3.13.18 and
+pyarrow 26.0.1. One table takes 2.68 GB in memory:
+
+| Step | Peak RSS | Seconds |
+|---|---|---|
+| `diff` of the two files, with a key | 8.29 GB | 100 |
+| `freeze` with a frozen copy | 4.21 GB | 160 |
+| `diff` of the frozen copy with the second file | 8.36 GB | 100 |
+| `thaw` | 4.36 GB | 44 |
+
+Both diffs are over the target, by about 4 %. The two tables alone take 5.36 GB of it. Before the readers
+stopped pre-buffering the files, the first diff took 9.21 GB.

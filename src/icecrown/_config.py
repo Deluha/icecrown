@@ -9,15 +9,18 @@ from __future__ import annotations
 import re
 import tomllib
 from contextlib import contextmanager
-from dataclasses import dataclass, fields
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, field, fields
+from decimal import Context, Decimal
+from typing import TYPE_CHECKING, Any
 
 import pyarrow as pa
 
 from icecrown._errors import ConfigError, IcecrownError
+from icecrown._row_diff import key_names
 from icecrown._soul import Node
 from icecrown._sources import parse_reference, require_variable_name
 from icecrown._store import check_name
+from icecrown._value_diff import Tolerance, declared_tolerances
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -44,6 +47,9 @@ class Snapshot:
         nan_is_null: As for `freeze`.
         column_fingerprints: As for `freeze`.
         frozen_copy: As for `freeze`.
+        key: As for `diff`; empty when the file declares none. Like the tolerances it is not
+            recorded in a baseline, so changing it needs no `accept`.
+        tolerances: As for `diff`; empty when the file declares none.
     """
 
     name: str
@@ -57,6 +63,8 @@ class Snapshot:
     nan_is_null: bool = True
     column_fingerprints: bool = True
     frozen_copy: bool = False
+    key: tuple[str, ...] = ()
+    tolerances: Mapping[str, Tolerance] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +106,14 @@ def load_config(path: Path) -> Config:
     )
 
 
+def _number(text: str) -> Decimal:
+    """Return a number digit by digit as written, or NaN for an exponent no Decimal can hold.
+
+    The NaN is refused where the number is used, with its place in the file.
+    """
+    return Decimal(text, Context(traps=[]))
+
+
 def _read_toml(path: Path) -> dict[str, object]:
     try:
         content = path.read_bytes()
@@ -115,8 +131,12 @@ def _read_toml(path: Path) -> dict[str, object]:
         )
         raise ConfigError(msg) from err
     try:
-        return tomllib.loads(content.decode("utf-8-sig"))  # some editors write a mark
-    except (RecursionError, ValueError) as err:  # the first from a file nested too deeply
+        return tomllib.loads(
+            content.decode("utf-8-sig"),  # some editors write a mark
+            parse_float=_number,
+        )
+    except (RecursionError, ValueError) as err:
+        # The first comes from a file that is nested too deeply.
         position = _POSITION.search(str(err))
     # Outside the handler, and with the position alone: the text of the error, which it would keep
     # as its context, can quote the file, and a URL may have been pasted there.
@@ -146,6 +166,7 @@ def _read_snapshot(path: Path, name: str, node: Node) -> Snapshot:
             given["url_env"].refuse("is given for a source that is not a database")
     schema = given["schema"].children() if "schema" in given else {}
     rounding = given["rounding"].children() if "rounding" in given else {}
+    key = _read_key(path, given["key"]) if "key" in given else ()
     return Snapshot(
         name=name,
         source=reference,
@@ -154,7 +175,31 @@ def _read_snapshot(path: Path, name: str, node: Node) -> Snapshot:
         schema=pa.schema([(column, one.read_arrow_type()) for column, one in schema.items()]),
         rounding={column: one.read_places() for column, one in rounding.items()},
         **{switch: given[switch].read(bool) for switch in _SWITCHES if switch in given},
+        key=key,
+        tolerances=_read_tolerances(path, given["tolerances"], key)
+        if "tolerances" in given
+        else {},
     )
+
+
+def _read_key(path: Path, node: Node) -> tuple[str, ...]:
+    names = [
+        node._replace(value=name, place=f"{node.place}[{position}]").read(str)
+        for position, name in enumerate(node.read(list))
+    ]
+    with _placed(path, node):
+        return key_names(names)
+
+
+def _read_tolerances(path: Path, node: Node, key: tuple[str, ...]) -> dict[str, Tolerance]:
+    tolerances = {}
+    for column, one in node.children().items():
+        one.refuse_unknown_keys({limit.name for limit in fields(Tolerance)})
+        limits: dict[str, Any] = {name: limit.value for name, limit in one.children().items()}
+        with _placed(path, one):
+            tolerances[column] = Tolerance(**limits)
+    with _placed(path, node):
+        return declared_tolerances(tolerances, key)
 
 
 @contextmanager

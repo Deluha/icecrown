@@ -5,6 +5,7 @@ The file is the published one, `docs/reference/store-format.md`.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pyarrow as pa
@@ -12,11 +13,11 @@ import pyarrow.parquet as pq
 
 from icecrown._errors import DeclaredSchemaError, FrozenCopyError, UnsupportedDataError
 from icecrown._soul import capture
-from icecrown._store import atomic_write, frozen_path
+from icecrown._store import atomic_write, frozen_path, read_baseline
 from icecrown._types import convert
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    import os
 
     from icecrown._soul import Capture, Soul
 
@@ -29,6 +30,36 @@ _STORED_TYPES = {
     pa.date64(): pa.date32(),
     pa.time32("s"): pa.time64("us"),
 }
+
+
+def thaw(name: str, *, directory: str | os.PathLike[str] = ".icecrown") -> pa.Table:
+    """Thaw a snapshot: return the table that its frozen copy holds.
+
+    The copy is always checked against the baseline first. The check notices what a fingerprint
+    covers, so it cannot notice a change that the declared rounding hides, a NaN in the place of a
+    null when `nan_is_null` is on, a -0.0 in the place of a 0.0, another order of the rows unless
+    `row_order` is on, or another time zone, decimal scale or storage type of the same values.
+
+    The values are those from before rounding. A copy does not keep that a column is NOT NULL or
+    the metadata of the columns and the table, and it stores a few types as another one. Nothing is
+    written.
+
+    Args:
+        name: The name of the snapshot.
+        directory: The store folder.
+
+    Returns:
+        The table, with its columns and rows in the order of the copy.
+
+    Raises:
+        SnapshotNameError: If the name is not one that the store format allows.
+        BaselineNotFoundError: If the snapshot has no baseline.
+        BaselineFormatError: If the baseline file cannot be read.
+        FrozenCopyError: If there is no copy, if it cannot be read, or if it is not the copy of
+            this baseline.
+    """
+    folder = Path(directory)
+    return read_copy(folder, read_baseline(folder, name)).values
 
 
 def write_copy(directory: Path, captured: Capture) -> None:
@@ -60,8 +91,10 @@ def write_copy(directory: Path, captured: Capture) -> None:
         pq.write_table(table, file)
 
 
-def read_copy(directory: Path, soul: Soul) -> pa.Table:
-    """Return the values of the frozen copy of a snapshot, without their row hashes.
+def read_copy(directory: Path, soul: Soul) -> Capture:
+    """Return the capture of the frozen copy of a snapshot, with the hash of each row.
+
+    Its values have the types that the copy stores, which its own soul names as their storage.
 
     Args:
         directory: The store folder.
@@ -76,13 +109,11 @@ def read_copy(directory: Path, soul: Soul) -> pa.Table:
     try:
         with path.open("rb") as file:
             # Not pq.read_table, and no threads: both start thread pools of pyarrow that made the
-            # interpreter hang or abort at exit (seen on pyarrow 18.0.0 and 26.0.1).
-            table = pq.ParquetFile(file).read(use_threads=False)
+            # interpreter hang or abort at exit (seen on pyarrow 18.0.0 and 26.0.1). No pre-buffer,
+            # which would hold the raw bytes of the file beside the table that is read from them.
+            table = pq.ParquetFile(file, pre_buffer=False).read(use_threads=False)
     except FileNotFoundError as err:
-        msg = (
-            f'No frozen copy for snapshot "{soul.name}": there is no file {path}. Freeze the '
-            "snapshot again with a copy."
-        )
+        msg = f"{missing_copy(path, soul.name)} Freeze the snapshot again with a copy."
         raise FrozenCopyError(msg) from err
     except (pa.ArrowException, OSError, UnicodeDecodeError) as err:
         # The last comes from a damaged column name.
@@ -112,7 +143,12 @@ def read_copy(directory: Path, soul: Soul) -> pa.Table:
         raise _mismatch(path, "its values have another content fingerprint")
     if not table.column(_ROW_HASH).equals(captured.row_hashes):
         raise _mismatch(path, "its row hashes are not those of its rows")
-    return captured.values
+    return captured
+
+
+def missing_copy(path: Path, name: str) -> str:
+    """Return the sentence that says that a snapshot has no copy, without what to do about it."""
+    return f'No frozen copy for snapshot "{name}": there is no file {path}.'
 
 
 def delete_copy(directory: Path, name: str) -> None:
