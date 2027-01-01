@@ -126,7 +126,7 @@ Accepted as proposed (owner, 2026-11-25):
 | 2 — Gunship Battle: sources, the command and the basic gate | Merged | [#14](https://github.com/Deluha/icecrown/pull/14) |
 | 3 — Lord Marrowgar: findings and schema diff | Merged | [#15](https://github.com/Deluha/icecrown/pull/15) |
 | 4 — Blood Prince Council: row and value diff | Merged | [#16](https://github.com/Deluha/icecrown/pull/16) |
-| 5 — Deathbringer Saurfang: the full gate | In review | [#17](https://github.com/Deluha/icecrown/pull/17) |
+| 5 — Deathbringer Saurfang: the full gate | Merged | [#17](https://github.com/Deluha/icecrown/pull/17) |
 | 6 — Lady Deathwhisper: reports | Not started | |
 | 7 — The Lich King: suite and release | Not started | |
 
@@ -829,6 +829,120 @@ these are its decisions, for the owner to review in the pull request.
 
 Sign-off: the two layouts with sample output; whether a report may show cell values (*proposed*: yes
 in the console, off by default in Markdown and JSON, behind `--show-values`); the length bounds.
+
+Decided (delegated, 2027-01-01): the owner delegated the open sign-offs to the session that does the
+work; these are its decisions, for the owner to review in the pull request.
+
+- **Flags (commit 4).** `verify` and `diff` get three flags, which mean the same on both:
+
+  ```text
+  --format {console,markdown,json}  the form of the report (default: console)
+  --output PATH                     write the report to a file, and the console report to the terminal
+  --show-values                     show keys and cell values in the report
+  ```
+
+  Without `--output`, standard output holds the report in the chosen form and nothing else: no banner.
+  With it, the file holds that report, in UTF-8, and standard output the console report, so that one
+  run fills both the log and a file. The file is replaced, not appended to, and its folder must exist;
+  a file that cannot be written is a usage error (exit code 2), after the console report. `--quiet`
+  silences standard output and not the file. A run that ends in an error writes no report and leaves
+  an older file as it is, so the exit code comes first. `freeze`, `accept` and `status` get no flag, and
+  there is no new Python API.
+- **Cell values are off by default in every form**, the console included, and `--show-values` switches
+  them on in every form. This differs from the proposal, which had them on in the console: a console
+  report in CI is a log, and Phases 3 to 5 kept keys and values out of it. The size of the largest move
+  is shown as before. `--show-values` with `--schema` is a usage error, since a schema has no values.
+  The text of a result in Python, and so that of a failed assertion, never holds a value.
+- **How a value is written.** A null is `null`, a string has JSON quotes, bytes are `0x` and hexadecimal
+  digits, an aware timestamp is in UTC with a `Z`. In JSON a null is `null` and every other value a
+  string, without the added quotes, because a JSON number holds neither a NaN nor every 64-bit integer.
+- **The console report with values** has the three largest moves under each column, then the keys of
+  added and removed rows:
+
+  ```text
+  orders: drift. 1 row added, 2 rows changed. 3 rows before, 4 rows after.
+    changed amount: 2 rows, largest move 4.5
+      id=17: 10.0 -> 14.5
+      id=42: 3.0 -> 3.5
+    rows added: id=1001
+  ```
+
+- **The Markdown report (commit 2)** has a heading, the counts, a table of changed columns and a list of
+  findings; `--show-values` adds the second table and the keys:
+
+  ```markdown
+  ### `orders` verify: drift
+
+  1 row added, 2 rows changed. 3 rows before, 4 rows after.
+
+  | Column | Rows changed | Largest move |
+  |---|---:|---:|
+  | `amount` | 2 | 4.5 |
+
+  | Column | Key | Before | After |
+  |---|---|---|---|
+  | `amount` | `id=17` | `10.0` | `14.5` |
+  | `amount` | `id=42` | `3.0` | `3.5` |
+
+  - rows added: `id=1001`
+  - added: `discount`, `region`
+  - warning: `amount storage was float, now double`
+  ```
+
+  The heading names the snapshot if there is one, then the check (`verify`, `diff` or `schema`), then the
+  outcome. Two references are never named, because one can be a URL. Every text that can come from the
+  data is a code span, which GitHub scans for no mention, issue number, link, emoji or HTML. Backslash
+  escapes would not do: GitHub looks for mentions after it has removed them.
+- **Bounds.** Both text reports name ten columns, ten findings of a kind and ten keys, each cut in the
+  middle at 300 characters, with a count of the rest. A Markdown report holds at most 60,000
+  characters, because a comment on GitHub holds 65,536: whole lines go from its end, and a last line
+  says so. JSON lists every column and finding in full, at most ten moves of a column and the first
+  100 keys of each list, with a value or a key cut at 300 characters.
+- **The JSON report (commit 3)** has its version in `_versions.py`, a page under `docs/reference/`, and
+  a list of results, so that the combined report of Phase 7 needs no other version:
+
+  ```json
+  {
+    "schema_version": 1,
+    "icecrown_version": "0.1.0",
+    "passed": false,
+    "values_shown": true,
+    "results": [
+      {
+        "check": "verify",
+        "snapshot": "orders",
+        "outcome": "drift",
+        "passed": false,
+        "key": ["id"],
+        "rows": {
+          "before": 3, "after": 4, "added": 1, "removed": 0, "changed": 2, "within_tolerance": 0
+        },
+        "columns": [
+          {
+            "name": "amount",
+            "rows_changed": 2,
+            "largest_move": 4.5,
+            "unit": null,
+            "moves": [{"key": {"id": "17"}, "before": "10.0", "after": "14.5", "size": 4.5}]
+          }
+        ],
+        "keys": {"added": [{"id": "1001"}], "removed": [], "changed": [{"id": "17"}, {"id": "42"}]},
+        "findings": [
+          {
+            "kind": "added", "severity": "breaking", "column": "discount",
+            "before": null, "after": "int64", "message": null
+          }
+        ]
+      }
+    ]
+  }
+  ```
+
+  Every field is always there. `moves` and `keys` are null without `--show-values`, a count is null when
+  it is unknown, and `rows` is null for a schema. `passed` is whether the exit code is 0, so `--strict`
+  counts. `unit` is `s` for a timestamp. A move that is infinite is the string `Infinity`, since JSON has
+  no such number. The output is ASCII, so that no terminal encoding breaks it. A new field or a new word
+  in `kind`, `check` or `outcome` keeps the version; a field that goes or changes its meaning raises it.
 
 ### Phase 7 — The Lich King: suite and release
 
