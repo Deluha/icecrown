@@ -11,7 +11,7 @@ points. Planned modules carry the phase that adds them.
 | Module | Codename | Holds | Phase |
 |---|---|---|---|
 | `icecrown/__init__.py` | — | The public API: re-exports and `__all__` | 0 |
-| `_versions.py` | Frozen Throne | The format-version registry: store-format and fingerprint-spec versions | 1 |
+| `_versions.py` | Frozen Throne | The format-version registry: store format, fingerprint spec and JSON report | 1, 6 |
 | `_errors.py` | — | The exception hierarchy, rooted at `IcecrownError` | 1 |
 | `_messages.py` | — | Console message helpers and the banner | 2 |
 | `_types.py` | Frostmourne | The logical-type registry on Arrow | 1 |
@@ -33,7 +33,7 @@ points. Planned modules carry the phase that adds them.
 | `_gate.py` | Deathbringer Saurfang | `freeze`, `verify` and `accept`; tolerances | 1, 2, 5 |
 | `pytest_plugin.py` | Deathbringer Saurfang | The hooks and the `frostmourne` fixture (entry point, flow only) | 5 |
 | `_frostmourne.py` | Deathbringer Saurfang | `Frostmourne.verify`, the default names, and what a pytest run used and recorded | 5 |
-| `_reports/` | Lady Deathwhisper | Markdown and JSON reports | 6 |
+| `_reports/` | Lady Deathwhisper | The report model, and its console, Markdown and JSON forms | 6 |
 | `_suite.py` | The Lich King | Running every declared snapshot as one | 7 |
 
 The fingerprint path — the modules checker C2 guards — is `_types.py`, `_canon.py`,
@@ -55,8 +55,9 @@ The fingerprint path — the modules checker C2 guards — is `_types.py`, `_can
 
 ## Format versions
 
-Two independent versions live in `_versions.py` and are written into every baseline file: the
+Two independent versions in `_versions.py` are written into every baseline file: the
 store-format version and the fingerprint-spec version. Their published references are
 [store-format.md](../../../../docs/reference/store-format.md) and
-[fingerprint-spec.md](../../../../docs/reference/fingerprint-spec.md); what users may rely on is in
-[compatibility.md](../../../../docs/compatibility.md).
+[fingerprint-spec.md](../../../../docs/reference/fingerprint-spec.md). The version of the JSON report, in
+[json-report.md](../../../../docs/reference/json-report.md), is a third one there, which no baseline
+holds. What users may rely on is in [compatibility.md](../../../../docs/compatibility.md).

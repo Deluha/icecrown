@@ -20,6 +20,7 @@ user-guide
 compatibility
 reference/fingerprint-spec
 reference/store-format
+reference/json-report
 reference/api/icecrown/index
 ```
 
