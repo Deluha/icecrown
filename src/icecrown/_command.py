@@ -120,8 +120,9 @@ def _write_report(path: Path, text: str) -> None:
     if problem:
         # Outside the handler, because the error holds the path, which can be a URL with a password.
         msg = (
-            f"The report cannot be written to {path} ({problem}). Name a file that you may write, "
-            "in a folder that exists, with --output, and run the command again."
+            f"The report cannot be written to {without_urls(str(path))} ({problem}). Free some "
+            "space if the disk is full. Otherwise name a file that you may write, in a folder that "
+            "exists, with --output. Then run the command again."
         )
         raise OptionError(msg)
 

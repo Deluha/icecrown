@@ -14,7 +14,7 @@ from hypothesis import given
 
 import strategies
 from icecrown import Tolerance, diff, diff_schema, freeze, verify
-from icecrown._reports import as_console, report_of
+from icecrown._reports import as_console, as_json, as_markdown, report_of
 from icecrown._reports._model import RowCounts
 from icecrown._reports._values import shown, value_text
 
@@ -282,6 +282,18 @@ def test_the_keys_of_several_columns() -> None:
         '\n  rows added: region="w", id=1; region="w", id=2'
         '\n  rows removed: region="n", id=2; region="s", id=1'
     )
+
+
+def test_without_values_no_report_makes_a_text_of_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*_: object) -> str:
+        pytest.fail("a value was turned into text")
+
+    for name in ("_json.value_text", "_markdown.shown", "_markdown.key_text", "_console.key_text"):
+        monkeypatch.setattr(f"icecrown._reports.{name}", fail)
+    report = report_of(verified(), "orders", passed=False)
+    for form in (as_json, as_markdown):
+        assert form([report], values=False)
+    assert as_console(report, values=False)
 
 
 def test_an_encoded_column_shows_its_values() -> None:

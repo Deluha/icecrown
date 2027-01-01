@@ -162,8 +162,8 @@ A move has these fields:
 
 The size of a move is the distance between the two values, for timestamps in seconds. An infinite one is the
 string `Infinity`, because JSON has no such number. It is null for a type that is not a number or a
-timestamp, and when one of the values is a null or a NaN. It is not rounded, so `largest_move` tells more
-than in the other forms, also when values are not shown.
+timestamp, and when one of the values is a null or a NaN. It is a 64-bit float with all its digits, so
+`largest_move` tells more than in the other forms, also when values are not shown.
 
 ### Keys
 
@@ -206,8 +206,8 @@ integer:
 | duration | A count and its unit: `s`, `ms`, `us` or `ns` | `1500 ms` |
 
 A 32-bit float is shown as the 64-bit float that it is compared as, so 0.1 is `0.10000000149011612`.
-A date, a time or a timestamp that no calendar or clock has is `<value out of range: N>`, where N is its
-stored count.
+A date or a timestamp outside the years -32767 to 32767, or a time outside one day, is
+`<value out of range: N>`, where N is its stored count.
 
 ## Bounds
 

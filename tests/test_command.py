@@ -962,6 +962,15 @@ def test_a_file_that_cannot_be_written(run: Any, path: str) -> None:
         assert SECRET not in err
 
 
+def test_the_error_of_a_write_keeps_no_password() -> None:
+    outcome = _command.Outcome(_command.ExitCode.MATCH, ())
+    with pytest.raises(_errors.OptionError) as caught:
+        _command.deliver(outcome, "console", Path(URL), values=False, quiet=True)
+    assert SECRET not in str(caught.value)
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+
+
 # --- Errors and exit codes ----------------------------------------------------------------------
 
 

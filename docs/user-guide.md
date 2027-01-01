@@ -817,7 +817,7 @@ its end, and its last line says so.
 
 **Values.** Without `--show-values`, no form holds a key or a cell value, but each has the size of the largest
 move, which can [give a value away](#compare-rows). The console and the Markdown report round that size to
-six digits, and JSON does not. With `--show-values`, the console and the Markdown report show the three
+six digits, and JSON gives all of them. With `--show-values`, the console and the Markdown report show the three
 largest moves of each column that they name, and at most ten keys each of the added and of the removed rows.
 JSON [holds more](reference/json-report.md#bounds).
 
