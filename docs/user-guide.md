@@ -1,8 +1,6 @@
 # User guide
 
-```{note}
-This guide grows with each phase of the roadmap.
-```
+Every command, option and report. The [quick start](quick-start.md) is the short way in.
 
 ## Installation
 
