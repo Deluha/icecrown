@@ -1329,4 +1329,4 @@ def test_a_link_or_a_device_is_written_in_place(run: Any) -> None:
     assert (done.returncode, done.stdout.decode()) == (0, f"orders: match. 2 rows.\n{report}")
     code, out, err = run(*given, str(FULL))
     assert (code, out) == (2, "orders: match. 2 rows.\n")
-    assert f"cannot be written to {FULL} (No space left on device)" in err
+    assert f"cannot be written to {FULL} (No space left on device). Free some space if" in err

@@ -288,7 +288,7 @@ def test_without_values_no_report_makes_a_text_of_one(monkeypatch: pytest.Monkey
     def fail(*_: object) -> str:
         pytest.fail("a value was turned into text")
 
-    for name in ("_json.value_text", "_markdown.shown", "_markdown.key_text", "_console.key_text"):
+    for name in ("_json.value_text", "_values.value_text"):  # The text forms go through the second.
         monkeypatch.setattr(f"icecrown._reports.{name}", fail)
     report = report_of(verified(), "orders", passed=False)
     for form in (as_json, as_markdown):

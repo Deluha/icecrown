@@ -815,11 +815,11 @@ its end, and its last line says so.
   fails, for example on a full disk. So look at the [exit code](#exit-codes) before you use the file.
 - `--quiet` silences standard output. The file is still written.
 
-**Values.** Without `--show-values`, no form holds a key or a cell value, but each has the size of the largest
-move, which can [give a value away](#compare-rows). The console and the Markdown report round that size to
-six digits, and JSON gives all of them. With `--show-values`, the console and the Markdown report show the three
-largest moves of each column that they name, and at most ten keys each of the added and of the removed rows.
-JSON [holds more](reference/json-report.md#bounds).
+**Values.** Without `--show-values`, no form holds a key or a cell value, but each has the size of the
+largest move, which can [give a value away](#compare-rows). The console and the Markdown report round
+that size to six digits, and JSON gives it as a 64-bit float, not rounded. With `--show-values`, the
+console and the Markdown report show the three largest moves of each column that they name, and at most
+ten keys each of the added and of the removed rows. JSON [holds more](reference/json-report.md#bounds).
 
 ```console
 $ icecrown verify orders --show-values
