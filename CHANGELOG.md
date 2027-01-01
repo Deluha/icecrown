@@ -78,5 +78,7 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   exit code of all. An error of one stops none of the others, and is a result of the report: the JSON form
   has the outcome `error` and the field `error` for it. `icecrown freeze` leaves a snapshot that has a
   baseline as it is. A file that declares no snapshots is an error.
+- An example project, [`examples/shop/`](examples/shop/README.md): a small pipeline with its committed
+  baselines, which a test builds and verifies.
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main

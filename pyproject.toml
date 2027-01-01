@@ -100,7 +100,7 @@ exclude = [
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-src = ["src", "tools", "tests"]
+src = ["src", "tools", "tests", "examples"]
 
 [tool.ruff.lint]
 select = [
@@ -130,7 +130,7 @@ docstring-code-format = true
 
 [tool.mypy]
 strict = true
-files = ["src", "tools", "tests", ".claude/hooks"]
+files = ["src", "tools", "tests", "examples", ".claude/hooks"]
 mypy_path = ["src", "tools"]
 warn_unreachable = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool", "possibly-undefined"]
