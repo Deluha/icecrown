@@ -110,17 +110,20 @@ def deliver(outcome: Outcome, form: str, path: Path | None, *, values: bool, qui
 
 
 def _write_report(path: Path, text: str) -> None:
+    problem = ""
     try:
-        # In place, because a rename would replace a link or a device such as /dev/stdout.
+        # In place, because a rename would replace a link or a device.
         with path.open("w", encoding="utf-8", newline="\n") as file:
             file.write(text)
     except OSError as err:
+        problem = err.strerror or type(err).__name__
+    if problem:
+        # Outside the handler, because the error holds the path, which can be a URL with a password.
         msg = (
-            f"The report cannot be written to {path} ({err.strerror or type(err).__name__}). The "
-            "usual cause is a folder that does not exist. Create it or correct --output, and run "
-            "the command again."
+            f"The report cannot be written to {path} ({problem}). Name a file that you may write, "
+            "in a folder that exists, with --output, and run the command again."
         )
-        raise OptionError(msg) from err
+        raise OptionError(msg)
 
 
 def run_status(path: Path) -> Outcome:

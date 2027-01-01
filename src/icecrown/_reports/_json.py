@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     import pyarrow as pa
 
     from icecrown._reports._model import Report
-    from icecrown._value_diff import ColumnChange
+    from icecrown._value_diff import ColumnChange, Move
 
 _MOST_KEYS = 100
 
@@ -66,21 +66,21 @@ def _result(report: Report, *, values: bool) -> dict[str, Any]:
 
 
 def _column(change: ColumnChange, key: Sequence[str], *, values: bool) -> dict[str, Any]:
-    moves = [
-        {
-            "key": _key(key, move.key),
-            "before": value_text(move.before),
-            "after": value_text(move.after),
-            "size": _size(move.size),
-        }
-        for move in change.moves
-    ]
     return {
         "name": change.column,
         "rows_changed": change.count,
         "largest_move": _size(change.moves[0].size),
         "unit": unit_of(change),
-        "moves": moves if values else None,
+        "moves": [_move(move, key) for move in change.moves] if values else None,
+    }
+
+
+def _move(move: Move, key: Sequence[str]) -> dict[str, Any]:
+    return {
+        "key": _key(key, move.key),
+        "before": value_text(move.before),
+        "after": value_text(move.after),
+        "size": _size(move.size),
     }
 
 

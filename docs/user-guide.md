@@ -811,12 +811,13 @@ its end, and its last line says so.
 
 - The file is replaced, not appended to. Its folder must exist, and a relative path starts at the working
   directory, also with `--config`.
-- A run that ends in an error writes no report and leaves an older file as it is, so look at the
-  [exit code](#exit-codes) before you use the file.
+- A run that ends in an error writes no report and leaves an older file as it is, unless the writing itself
+  fails, for example on a full disk. So look at the [exit code](#exit-codes) before you use the file.
 - `--quiet` silences standard output. The file is still written.
 
 **Values.** Without `--show-values`, no form holds a key or a cell value, but each has the size of the largest
-move, which can [give a value away](#compare-rows). With it, the console and the Markdown report show the three
+move, which can [give a value away](#compare-rows). The console and the Markdown report round that size to
+six digits, and JSON does not. With `--show-values`, the console and the Markdown report show the three
 largest moves of each column that they name, and at most ten keys each of the added and of the removed rows.
 JSON [holds more](reference/json-report.md#bounds).
 

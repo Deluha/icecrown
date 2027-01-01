@@ -118,7 +118,7 @@ A verification of three orders. One came, two have another amount, and there is 
 | `snapshot` | string or null | The name of the snapshot; null when two references were compared |
 | `outcome` | string | For `verify` `match` or `drift`, for `diff` `equal` or `different`, for `schema` `equal`, `compatible` or `breaking` |
 | `passed` | boolean | Whether the [exit code](../user-guide.md#exit-codes) is 0, so a warning counts under `--strict` |
-| `key` | array of strings | The names of the key columns; empty without a key |
+| `key` | array of strings | The names of the key columns; empty when no key matched the rows |
 | `rows` | object or null | The [counts of rows](#rows); null for `schema` |
 | `columns` | array | One object for each [changed column](#a-changed-column), in the order of the first side; empty when no key matched the rows |
 | `keys` | object or null | The [keys of the rows that differ](#keys) |
@@ -134,8 +134,8 @@ Each count is an integer, or null when it is unknown. Only `before` and `after` 
 | `after` | The rows of the second side or of the verified table |
 | `added` | The rows that only the second side has |
 | `removed` | The rows that only the first side has |
-| `changed` | The rows with the same key and another value; null without a key |
-| `within_tolerance` | The other rows with the same key that differ, all within the tolerances; null without a key |
+| `changed` | The rows with the same key and another value; null when no key matched the rows |
+| `within_tolerance` | The other rows with the same key that differ, all within the tolerances; null when no key matched the rows |
 
 The last four are null when the rows were not compared, as in a verification without tolerances.
 
@@ -162,7 +162,8 @@ A move has these fields:
 
 The size of a move is the distance between the two values, for timestamps in seconds. An infinite one is the
 string `Infinity`, because JSON has no such number. It is null for a type that is not a number or a
-timestamp, and when one of the values is a null or a NaN.
+timestamp, and when one of the values is a null or a NaN. It is not rounded, so `largest_move` tells more
+than in the other forms, also when values are not shown.
 
 ### Keys
 
@@ -205,7 +206,8 @@ integer:
 | duration | A count and its unit: `s`, `ms`, `us` or `ns` | `1500 ms` |
 
 A 32-bit float is shown as the 64-bit float that it is compared as, so 0.1 is `0.10000000149011612`.
-A date or a timestamp too far away for a calendar is `<value out of range: N>`, where N is its stored count.
+A date, a time or a timestamp that no calendar or clock has is `<value out of range: N>`, where N is its
+stored count.
 
 ## Bounds
 

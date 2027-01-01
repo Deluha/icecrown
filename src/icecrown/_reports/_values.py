@@ -83,8 +83,8 @@ def _cast(value: pa.Scalar) -> str:
 
 def _float(value: pa.Scalar) -> str:
     # As float64, in which floats are compared, so that two values that differ never look the same.
-    # An old pyarrow gives a float16 as a NumPy number, which has another form.
-    return repr(float(value.as_py()))
+    # Cast first, because an old pyarrow needs NumPy for a float16 and crashes without it.
+    return repr(value.cast(pa.float64()).as_py())
 
 
 def _string(value: pa.Scalar) -> str:
@@ -100,7 +100,9 @@ def _aware(value: pa.Scalar) -> str:
     # The count is in UTC. Seen without the time zone, it needs no database of time zones, which
     # Windows lacks.
     naive = value.cast(pa.int64()).cast(pa.timestamp(value.type.unit))
-    return f"{_cast(naive)}Z"
+    text = _cast(naive)
+    # pyarrow's words for a count that is out of range are no time in UTC.
+    return text if text.startswith("<") else f"{text}Z"
 
 
 def _duration(value: pa.Scalar) -> str:

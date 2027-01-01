@@ -54,14 +54,14 @@ def _sections(report: Report, *, values: bool) -> list[list[str]]:
     moves = [
         f"| {_cell(change.column)} | {_cell(key_text(report.key, move.key))} "
         f"| {_cell(shown(move.before))} | {_cell(shown(move.after))} |"
-        for change in changes
+        for change in (changes if values else ())
         for move in change.moves[:MOST_MOVES]
     ]
     sections = [
         [f"### {name}{report.check}: {report.outcome}"],
         [f"{'. '.join(report.counts)}."] if report.counts else [],
         [*_COLUMNS_HEAD, *columns] if columns else [],
-        [*_MOVES_HEAD, *moves] if values and moves else [],
+        [*_MOVES_HEAD, *moves] if moves else [],
         _bullets(report, values=values),
     ]
     return [section for section in sections if section]

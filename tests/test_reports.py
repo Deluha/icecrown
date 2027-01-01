@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from dataclasses import FrozenInstanceError
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -158,6 +160,9 @@ def not_utf8() -> pa.Scalar:
         (counted_as(0, pa.timestamp("s", "+05:30")), "1970-01-01 00:00:00Z"),
         # No database of time zones knows this one, so none was asked.
         (counted_as(0, pa.timestamp("us", "No/Where")), "1970-01-01 00:00:00.000000Z"),
+        (counted_as(86_400, pa.time32("s")), "<value out of range: 86400>"),
+        (counted_as(2**62, pa.timestamp("s")), f"<value out of range: {2**62}>"),
+        (counted_as(2**62, pa.timestamp("s", "UTC")), f"<value out of range: {2**62}>"),
         (counted_as(-1500, pa.duration("ms")), "-1500 ms"),
     ],
     ids=lambda value: str(value.type) if isinstance(value, pa.Scalar) else value,
@@ -197,6 +202,25 @@ def test_a_long_value_loses_its_middle() -> None:
         assert len(text) <= 300
         assert text.count("[...]") == 1
     assert shown(pa.scalar("a" * 1000 + "z")).endswith('az"')
+
+
+WITHOUT_NUMPY = """
+import sys
+
+sys.modules["numpy"] = None
+import pyarrow as pa
+
+from icecrown._reports._values import value_text
+
+print(value_text(pa.array([1.5]).cast(pa.float32()).cast(pa.float16())[0]))
+"""
+
+
+def test_a_half_float_needs_no_numpy() -> None:
+    done = subprocess.run(
+        [sys.executable, "-c", WITHOUT_NUMPY], capture_output=True, text=True, check=False
+    )
+    assert (done.returncode, done.stdout) == (0, "1.5\n"), done.stderr
 
 
 @given(sample=strategies.samples())
@@ -294,3 +318,12 @@ def test_a_hostile_value_stays_on_its_line() -> None:
     after = pa.table({"i\nd": ["a\nb"], "x": ["\u2028\r"]})
     lines = console(diff(before, after, key="i\nd")).split("\n")
     assert lines[2:] == [r'    i\nd="a\nb": "\u001b[31m" -> "\u2028\r"']
+
+
+def test_a_long_key_loses_its_middle() -> None:
+    names = [f"k{place}" for place in range(5)]
+    before = pa.table({name: ["a" * 100] for name in names} | {"x": [1]})
+    line = console(diff(before, before[:0], key=names)).split("\n")[-1]
+    assert line.startswith('  rows removed: k0="aaa')
+    assert line.count("[...]") == 1
+    assert len(line) <= len("  rows removed: ") + 300
