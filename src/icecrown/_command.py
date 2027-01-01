@@ -246,8 +246,10 @@ def _size(soul: Soul) -> str:
 
 
 def _stored(config: Config, snapshot: Snapshot) -> list[str]:
-    """Return the lines on where the baseline is, and on a copy that `verify` will miss."""
+    """Return the lines on where the baseline and its copy are, or that `verify` will miss one."""
     lines = [f"  baseline: {baseline_path(config.directory, snapshot.name)}"]
+    if snapshot.frozen_copy:
+        lines.append(f"  frozen copy: {frozen_path(config.directory, snapshot.name)}")
     if snapshot.tolerances and not snapshot.frozen_copy:
         lines.append(
             "  warning: the declared tolerances will not be applied, because icecrown verify needs "

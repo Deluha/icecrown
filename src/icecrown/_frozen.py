@@ -23,8 +23,12 @@ if TYPE_CHECKING:
 
 _ROW_HASH = "icecrown.row_hash"
 
-# Not `freeze`, which refuses a snapshot that has a baseline.
-_REMEDY = "Restore the file, or accept the snapshot again with a frozen copy."
+# Not `freeze`, which refuses a snapshot that has a baseline. The messages with it are short,
+# because a report of `verify` quotes them, and cuts what is longer than 300 characters.
+_REMEDY = (
+    "Restore the file. Accepting with a frozen copy makes the current data the baseline, and helps "
+    "only from the next change."
+)
 
 # Parquet has no such type, or pyarrow writes values out of the range of the file's type wrongly.
 _STORED_TYPES = {
@@ -121,14 +125,13 @@ def read_copy(directory: Path, soul: Soul) -> Capture:
     except (pa.ArrowException, OSError, UnicodeDecodeError) as err:
         # The last comes from a damaged column name.
         msg = (
-            f"{path}: The frozen copy cannot be read as a Parquet file. The usual cause is a file "
-            f"that was cut off or changed. {_REMEDY}"
+            f"{path} cannot be read as a Parquet file, as when it was cut off or changed. {_REMEDY}"
         )
         raise FrozenCopyError(msg) from err
 
     names = [column.name for column in soul.columns]
     if table.column_names != [*names, _ROW_HASH]:
-        raise _mismatch(path, f'its columns are not those of the baseline and "{_ROW_HASH}"')
+        raise _mismatch(path, "it has other columns")
     try:
         captured = capture(
             table.select(names),
@@ -139,12 +142,11 @@ def read_copy(directory: Path, soul: Soul) -> Capture:
         )
     except (UnsupportedDataError, DeclaredSchemaError, UnicodeDecodeError) as err:
         # The last comes from a damaged time zone, which pyarrow decodes only when asked for it.
-        problem = "its values cannot be captured with the options of the baseline"
-        raise _mismatch(path, problem) from err
+        raise _mismatch(path, "its values do not fit the schema") from err
     if captured.soul.content_fingerprint != soul.content_fingerprint:
-        raise _mismatch(path, "its values have another content fingerprint")
+        raise _mismatch(path, "it has other values")
     if not table.column(_ROW_HASH).equals(captured.row_hashes):
-        raise _mismatch(path, "its row hashes are not those of its rows")
+        raise _mismatch(path, "its row hashes are wrong")
     return captured
 
 
@@ -200,6 +202,5 @@ def _stored_type(arrow: pa.DataType) -> pa.DataType:
 
 def _mismatch(path: Path, problem: str) -> FrozenCopyError:
     return FrozenCopyError(
-        f"{path}: The frozen copy does not belong to the baseline: {problem}. The usual cause is "
-        f"a copy left behind by a branch switch, or changed. {_REMEDY}"
+        f"{path} does not belong to the baseline, as after a branch switch: {problem}. {_REMEDY}"
     )

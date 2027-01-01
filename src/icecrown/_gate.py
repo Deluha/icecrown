@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from icecrown._errors import FrozenCopyError, OptionError
 from icecrown._findings import Finding, FindingKind, Severity, render, sentence
 from icecrown._frozen import delete_copy, read_copy, write_copy
 from icecrown._messages import counted
-from icecrown._options import declared_types, given_options, not_a_float
+from icecrown._options import declared_types, given_options
 from icecrown._row_diff import (
     UnmatchableKeyError,
     compare_rows,
@@ -29,7 +30,7 @@ from icecrown._store import (
     refuse_existing,
     write_baseline,
 )
-from icecrown._types import LogicalType, logical_type
+from icecrown._types import logical_type
 from icecrown._value_diff import declared_tolerances
 
 if TYPE_CHECKING:
@@ -277,28 +278,73 @@ def accept(  # noqa: PLR0913  # the capture options, by keyword
         FrozenCopyError: If a frozen copy is kept or asked for and cannot hold a column.
     """
     folder = Path(directory)
-    baseline = read_baseline(folder, name)
-    given = given_options(
-        schema,
-        rounding=rounding,
-        row_order=row_order,
-        column_order=column_order,
-        nan_is_null=nan_is_null,
-        index=index,
+    return record(
+        table,
+        name,
+        given_options(
+            schema,
+            rounding=rounding,
+            row_order=row_order,
+            column_order=column_order,
+            nan_is_null=nan_is_null,
+            index=index,
+        ),
+        earlier=read_baseline(folder, name),
+        column_fingerprints=column_fingerprints,
+        frozen_copy=frozen_copy,
+        url_env=url_env,
+        folder=folder,
     )
+
+
+def record(  # noqa: PLR0913  # what `accept` and the pytest plugin share, by keyword
+    table: pa.Table | pd.DataFrame | str | os.PathLike[str],
+    name: str,
+    given: Mapping[str, object],
+    *,
+    earlier: Soul | None,
+    key: str | Sequence[str] | None = None,
+    tolerances: Mapping[str, Tolerance] | None = None,
+    column_fingerprints: bool | None,
+    frozen_copy: bool | None,
+    url_env: str | None,
+    folder: Path,
+) -> Soul:
+    """Record a table in place of an earlier baseline, as `accept`, or as the first, as `freeze`.
+
+    Args:
+        table: The table, or a reference to it.
+        name: The name of the snapshot.
+        given: The capture options that the caller gave, as `given_options` returns them.
+        earlier: The baseline to replace, whose options are kept, or None if there is none.
+        key: The key that `verify` will be given. It is checked as there, and not recorded.
+        tolerances: The tolerances that `verify` will be given, likewise.
+        column_fingerprints: As for `accept`.
+        frozen_copy: As for `accept`.
+        url_env: As for `accept`.
+        folder: The store folder.
+
+    Raises:
+        IcecrownError: As `accept` does, and an `OptionError` for a key or tolerances that `verify`
+            would refuse.
+    """
+    names, limits = _key_and_tolerances(key, tolerances)
+    options = CaptureOptions() if earlier is None else earlier.options
     if column_fingerprints is None:
-        column_fingerprints = has_column_fingerprints(baseline)
+        column_fingerprints = earlier is None or has_column_fingerprints(earlier)
     if frozen_copy is None:
-        frozen_copy = frozen_path(folder, name).exists()
+        frozen_copy = earlier is not None and frozen_path(folder, name).exists()
     return _record(
         table,
         name,
-        replace(baseline.options, **given),  # type: ignore[arg-type]  # checked when it runs
+        replace(options, **given),  # type: ignore[arg-type]  # checked when it runs
         column_fingerprints=column_fingerprints,
         frozen_copy=frozen_copy,
         url_env=url_env,
         folder=folder,
         given=given.keys(),
+        key=names,
+        tolerances=limits,
     )
 
 
@@ -312,10 +358,13 @@ def _record(  # noqa: PLR0913  # what `freeze` and `accept` share, by keyword
     url_env: str | None,
     folder: Path,
     given: Collection[str] = ("schema", "rounding"),
+    key: tuple[str, ...] = (),
+    tolerances: Mapping[str, Tolerance] = MappingProxyType({}),
 ) -> Soul:
     """Capture a table and write its baseline, and its copy if asked, in place of any there.
 
-    `given` names the options that come from the caller and not from the replaced baseline.
+    `given` names the options that come from the caller and not from the replaced baseline. The key
+    and the tolerances are only checked.
     """
     require_bool("column_fingerprints", column_fingerprints)
     require_bool("frozen_copy", frozen_copy)
@@ -330,9 +379,7 @@ def _record(  # noqa: PLR0913  # what `freeze` and `accept` share, by keyword
         column_fingerprints=column_fingerprints,
         keep_row_hashes=frozen_copy,
     )
-    for column in captured.soul.columns:
-        if column.name in options.rounding and column.type != LogicalType.FLOAT.value:
-            raise not_a_float(column)
+    refuse_unusable(options, key, tolerances, (captured.soul, captured.soul), ())
     # Without an earlier baseline, a copy that was left goes first, so that a `freeze` that cannot
     # delete it writes no baseline and can be run again. The price is that the copy is gone when the
     # baseline then cannot be written.
@@ -408,15 +455,7 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
         DeclaredSchemaError: If a declared type is unsupported.
         UnsupportedDataError: If the table holds something that cannot be fingerprinted.
     """
-    names = key_names(key)
-    limits = declared_tolerances(tolerances, names)
-    if names and not limits:
-        msg = (
-            "The option key is given without tolerances, and verify compares rows only to apply "
-            "them. Give the option tolerances as well, or leave the key out and compare the rows "
-            "with diff."
-        )
-        raise OptionError(msg)
+    names, limits = _key_and_tolerances(key, tolerances)
     folder = Path(directory)
     baseline = read_baseline(folder, name)
     options = _agreed_options(
@@ -501,6 +540,22 @@ def describe_change(before: Soul, after: Soul, headline: str) -> str:
     return render(f"{headline} {earlier}", findings)
 
 
+def _key_and_tolerances(
+    key: object, tolerances: object
+) -> tuple[tuple[str, ...], dict[str, Tolerance]]:
+    """Return the names of the key columns and the tolerances, after a check that both are given."""
+    names = key_names(key)
+    limits = declared_tolerances(tolerances, names)
+    if names and not limits:
+        msg = (
+            "The option key is given without tolerances, and verify compares rows only to apply "
+            "them. Give the option tolerances as well, or leave the key out and compare the rows "
+            "with diff."
+        )
+        raise OptionError(msg)
+    return names, limits
+
+
 def _refuse_absent(option: str, names: Iterable[str], table: pa.Table, *, recorded: bool) -> None:
     origin, remedy = "", "Correct the name, or leave it out."
     if recorded:
@@ -543,15 +598,13 @@ def _compare_with_copy(
     The data differs from the baseline already, so a copy or a key that cannot be used is part of
     the result and not an exception.
     """
-    unapplied = "the declared tolerances were not applied"
+    unapplied = "the tolerances were not applied"
     try:
         # With the soul of the baseline, because the copy can store a column as another type.
         before = replace(read_copy(folder, baseline), soul=baseline)
         found = compare_rows(before, captured, key, tolerances)
-    except FrozenCopyError as err:
-        return None, f"{unapplied}, because there is no frozen copy to use. {err}"
-    except UnmatchableKeyError as err:
-        return None, f"{unapplied}, because the key cannot match the rows. {err}"
+    except (FrozenCopyError, UnmatchableKeyError) as err:
+        return None, f"{unapplied}. {err}"
     for finding in found.findings:
         if finding.kind is FindingKind.UNCOMPARED:
             return found, (
@@ -577,15 +630,17 @@ def _compare(
         content = _row_findings(found)
     else:
         content = _content_findings(baseline, actual, unfit)
+    missed = []
     if unapplied is not None:
         kind = FindingKind.TOLERANCES_UNAPPLIED
-        content.append(Finding(kind=kind, severity=Severity.INFO, detail=unapplied))
+        missed.append(Finding(kind=kind, severity=Severity.BREAKING, detail=unapplied))
     return VerifyResult(
         # A diff only warns of some changes of the schema, so its word on the rows is not enough.
         matches=same_schema and not unfit and (same_content or bool(found)),
         baseline=baseline,
         actual=actual,
-        findings=(*_converted(actual, arrived), *schema, *content),
+        # The tolerances first, so that no number of other notes pushes them out of the report.
+        findings=(*missed, *_converted(actual, arrived), *schema, *content),
         diff=found,
     )
 

@@ -87,8 +87,10 @@ orders: accepted. 1200 rows, 3 columns. The earlier baseline had 1200 rows.
   columns and their types are compared all the same, as each baseline records them.
 - When the values were not compared, or only such notes remain, the last line asks why the baseline changed,
   and not why the data did.
+- With `frozen_copy = true`, a line `frozen copy:` with the path of the copy follows that of the baseline.
 - When nothing moved, the first line says that the baseline is the same as before, and there is nothing to
-  commit.
+  commit. Only a copy that your repository [commits](#what-the-store-reveals) can still differ, because it
+  holds what the fingerprint [leaves out](#read-a-frozen-copy).
 
 ### What to commit
 
@@ -141,7 +143,7 @@ characters. These attributes hold everything:
 
 | Attribute | Holds |
 |---|---|
-| `matches` | Whether the fingerprints are equal, or the rows are [within the tolerances](#tolerances-in-verify), and every column fits its declared type |
+| `matches` | Whether the schema is equal, also with tolerances; the values are equal, or [within the tolerances](#tolerances-in-verify); and every column fits its declared type |
 | `baseline`, `actual` | What was recorded of the frozen table, and the same of this one |
 | `findings` | Each difference, and what else is worth knowing, as a [`Finding`](#findings) |
 | `changed_columns` | Columns with other values, or, when the number of rows changed, every column that kept its type; where [tolerances](#tolerances-in-verify) were applied, only the columns with a value beyond its tolerance |
@@ -195,7 +197,7 @@ A dash means that the comparison never reports the kind:
 | `storage` | – | `info` | The column is stored as another Arrow type; not said of a retyped or unfit column | The two Arrow types, such as `int32` and `int64` |
 | `nulls` | – | `info` | The column holds nulls on one side only | `none` and `some`, or the reverse |
 | `rows_reordered` | `breaking` | – | The rows that both have are in another order; in `verify` only where [tolerances](#tolerances-in-verify) were applied and `row_order` is on | |
-| `tolerances_unapplied` | `info` | – | The content differs, and the [tolerances](#tolerances-in-verify) were not applied; `detail` says why | |
+| `tolerances_unapplied` | `breaking` | – | The content differs, and the [tolerances](#tolerances-in-verify) were not applied; `detail` says why | |
 
 A [row diff](#compare-rows) reports the columns as a schema diff does, and three more kinds, each about
 the whole table:
@@ -392,9 +394,14 @@ orders: drift. 1 row added, 2 rows changed. 120 rows before, 121 rows after.
   order of the columns with `column_order`.
 - **When the rows cannot be compared**, the table has drifted, and a note says why the tolerances were not
   applied: the copy is missing, damaged or of another baseline, a key is null or repeated, or a key column is
-  missing or has another type. The rest of the report is then that of a `verify` without tolerances.
+  missing or has another type. The rest of the report is then that of a `verify` without tolerances. To get a
+  copy back, restore the file. A new one from `accept` makes the current data the baseline, drift included,
+  and helps only from the next change on.
 - **A tolerance that cannot apply**, such as one for an unknown column, is an `OptionError` on every run, also
   when nothing drifted.
+- **With `rounding`**, the check of the copy cannot notice a change that rounding hides, nor the rest of
+  [this list](#read-a-frozen-copy). The tolerances then apply to the values that the copy holds.
+- **The largest move** in the report can give a value away when one side is 0, as [for `diff`](#compare-rows).
 
 Git ignores the copies [by default](#what-to-commit), so a CI job with a fresh checkout has none and reports
 any difference of a float as drift. There are two ways out:
@@ -817,10 +824,19 @@ whatever its table holds. In such a run:
 
 - An option that the test leaves out keeps its recorded value, as for [`accept`](#accept-a-change), or has the
   default of `freeze` for a new baseline. `column_fingerprints` and `frozen_copy` have an effect only here.
-- `key` and `tolerances` are not applied. Tolerances [need a frozen copy](#tolerances-in-verify), and the end
-  of the output warns when a snapshot has them without `frozen_copy=True`.
+- `key` and `tolerances` are not applied, but what a later `verify` would refuse, such as a key without
+  tolerances or a tolerance for an unknown column, fails the test and writes nothing. Tolerances
+  [need a frozen copy](#tolerances-in-verify), and the end of the output warns when a snapshot has them
+  without `frozen_copy=True`.
 - A name that the run has already recorded is verified instead, so a second test with the same name and
   another table fails.
+- The end of the output counts the new, changed and unchanged baselines, and names the new and changed ones:
+
+```text
+recorded baselines in /home/me/shop/.icecrown/snapshots: 1 new, 1 changed, 12 unchanged. Commit the files:
+  invoices
+  orders
+```
 
 **The default name.** Without a name, the snapshot is called after the test: `test_daily` in
 `tests/test_orders.py` is `tests.test_orders.test_daily`. When that leaves something out, such as a capital, a
@@ -836,13 +852,26 @@ def test_report(frostmourne):
 
 **Unused baselines.** `pytest --icecrown-unused` lists at the end the baselines that no test of the run used,
 without those that [`icecrown.toml`](#the-configuration-file) in the root directory declares. Use it with the
-whole suite: a test that was skipped, left out or not reached, or whose worker crashed, did not use its
-baseline. The flag deletes nothing and does not change the exit code.
+whole suite: a test that was skipped, left out or not reached, or that crashed its worker, did not use its
+baseline. The flag deletes nothing and does not change the exit code. With `--collect-only` there is no list.
 
-**Parallel runs.** Both flags work with pytest-xdist, and the output has one report for all workers. Workers
-do not know what another one has recorded, so with `--icecrown-accept`, tests that share a name belong in one
-worker: give them the same `xdist_group` mark and run with `--dist loadgroup`. When several workers did record
-one name, the last one written is kept, and the output warns of it.
+**Parallel runs.** Both flags work with pytest-xdist, and the output has one report for all workers. Each test
+reports on its own, so a crash, Ctrl+C or `pytest.exit` loses at most the tests that were running. A baseline
+that such a test had recorded is on disk, but not in the report: look at the difference in version control.
+
+Workers do not know what another one has recorded, so with `--icecrown-accept`, tests that share a name belong
+in one worker: give them the same `xdist_group` mark and run with `--dist loadgroup`. When several workers did
+record one name, the last one written is kept, and the output warns of it. A worker that replaces a crashed
+one counts as another worker.
+
+**Values in the output.** The report of a drift and the errors of Icecrown hold no value of the table, apart
+from the [largest move](#tolerances-in-verify), and pytest shows the line of the test, not the code inside
+`verify`. But pytest prints the arguments of a failing test, as for any test, and so the start of a table that
+is one, such as a fixture. Where the log must hold no data, run pytest with `--tb=short`, and without
+`--showlocals`.
+
+**Turn it off.** pytest loads the plugin, and with it pyarrow, in every run of the environment. The flag
+`-p no:icecrown` turns it off.
 
 ### In GitHub Actions
 
@@ -889,19 +918,24 @@ jobs:
   secrets to them, so a snapshot of a [database](#databases) cannot run there. Do not switch to
   `pull_request_target` to reach the secret: the job checks out and runs the code of the fork, which could
   then read it.
-- **Tolerances** need the [frozen copy](#tolerances-in-verify) in the checkout.
+- **Tolerances** need the [frozen copy](#tolerances-in-verify) in the checkout. The summary then gives the
+  largest move, which can [give a value away](#compare-rows) when one side is 0.
 - **Pin the actions** to a commit if your repository asks for it. The tags above can move.
 
-On a database, give the step that verifies the URL from a secret, and only on branches of your own
-repository:
+A database needs the `sql` extra and a [driver](#databases), so for PostgreSQL the install step above becomes
+`pip install "icecrown[sql]" "psycopg[binary]"`. Give the step that verifies the URL from a secret, and only on
+branches of your own repository. `!cancelled()` runs it also when the step before it found drift:
 
 ```yaml
       - name: Verify the snapshot of the database
-        if: github.event.pull_request.head.repo.full_name == github.repository
+        if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
         env:
           ICECROWN_DB_URL: ${{ secrets.ICECROWN_DB_URL }}
         run: icecrown verify monthly
 ```
+
+Pull requests of Dependabot do not get these secrets either, and the step fails there. Store the URL as a
+Dependabot secret too, or skip the step for them.
 
 ### DataFrames
 

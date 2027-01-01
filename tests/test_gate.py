@@ -7,10 +7,12 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
 import pandas as pd
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from icecrown import (
@@ -41,7 +43,7 @@ from icecrown._store import read_baseline
 from test_store import tree
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from collections.abc import Callable
 
 ORDERS = pa.table(
     {
@@ -1237,9 +1239,9 @@ def unapplied(result: VerifyResult) -> str:
     """Return why the tolerances were not applied, once that is known to be drift."""
     assert not result
     (finding,) = (one for one in result.findings if one.kind is FindingKind.TOLERANCES_UNAPPLIED)
-    assert (finding.severity, finding.column) == (Severity.INFO, None)
+    assert (finding.severity, finding.column) == (Severity.BREAKING, None)
     assert finding.detail is not None
-    assert finding.detail.startswith("the declared tolerances were not applied")
+    assert finding.detail.startswith("the tolerances were not applied")
     assert f"  note: {finding.detail[:100]}" in str(result)
     return finding.detail
 
@@ -1344,8 +1346,8 @@ def test_a_mistake_does_not_wait_for_the_day_of_drift(
 def test_without_a_copy_the_tolerances_are_not_applied(store: Path) -> None:
     result = tolerate(store, WITHIN, frozen_copy=False)
     detail = unapplied(result)
-    assert "because there is no frozen copy" in detail
-    assert detail.endswith("accept the snapshot again with a frozen copy.")
+    assert "No frozen copy for snapshot" in detail
+    assert detail.endswith("and helps only from the next change.")
     assert str(result).startswith(
         "orders: drift. 3 rows, as in the baseline.\n  changed: amount\n  note: "
     )
@@ -1372,6 +1374,71 @@ def test_a_key_that_matches_no_rows_is_drift(store: Path, ids: list[Any], proble
     result = tolerate(store, with_column(WITHIN, "id", pa.array(ids, pa.int64())))
     assert problem in unapplied(result)
     assert (result.diff, result.changed_columns) == (None, ("id", "amount"))
+
+
+def moved_columns(copy: Path) -> None:
+    pq.write_table(pq.read_table(copy).rename_columns(["id", "a", "b", "c"]), copy)
+
+
+def moved_values(copy: Path) -> None:
+    pq.write_table(with_column(pq.read_table(copy), "amount", pa.array([1.0, 2.0, 3.0])), copy)
+
+
+def moved_types(copy: Path) -> None:
+    pq.write_table(with_column(pq.read_table(copy), "amount", pa.array([[1], [2], [3]])), copy)
+
+
+def moved_hashes(copy: Path) -> None:
+    table = pq.read_table(copy)
+    pq.write_table(with_column(table, "icecrown.row_hash", table[3].take([1, 0, 2])), copy)
+
+
+@pytest.mark.parametrize(
+    ("damage", "ids", "cause"),
+    [
+        (Path.unlink, [1, 2, 3], "No frozen copy"),
+        (lambda copy: copy.write_bytes(b""), [1, 2, 3], "cannot be read"),
+        (moved_columns, [1, 2, 3], "other columns"),
+        (moved_values, [1, 2, 3], "other values"),
+        (moved_types, [1, 2, 3], "do not fit the schema"),
+        (moved_hashes, [1, 2, 3], "row hashes"),
+        (lambda _: None, [1, 2, None], "null in 1 row"),
+        (lambda _: None, [1, 2, 2], "not unique"),
+    ],
+    ids=["missing", "damaged", "columns", "values", "types", "hashes", "null-key", "repeated-key"],
+)
+def test_the_report_gives_the_whole_reason(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    damage: Callable[[Path], object],
+    ids: list[Any],
+    cause: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    name = "tests.test_orders.test_daily"  # as long as a default name of the pytest plugin
+    freeze(ORDERS, name, frozen_copy=True)
+    damage(Path(f".icecrown/frozen/{name}.parquet"))
+    after = with_column(WITHIN, "id", pa.array(ids, pa.int64()))
+    result = verify(after, name, key="id", tolerances=LIMITS)
+    detail = unapplied(result)
+    assert cause in detail
+    assert f"  note: {detail}" in str(result).split("\n")
+
+
+@pytest.mark.parametrize("unfit", [True, False], ids=["breaking", "information"])
+def test_no_number_of_notes_hides_that_the_tolerances_were_not_applied(
+    store: Path, unfit: bool
+) -> None:
+    ids = pa.array([1, 2, 3])
+    before = pa.table({"id": ids} | {f"c{number}": [1, 2, 3] for number in range(12)})
+    # Text that the declared type refuses, or that it converts.
+    moved = ["1", "2", "x" if unfit else "9"]
+    after = pa.table({"id": ids} | {f"c{number}": moved for number in range(12)})
+    limits = {"c0": Tolerance(absolute=5)}
+    declared = pa.schema([(f"c{number}", pa.int64()) for number in range(12)])
+    result = tolerate(store, after, before, limits, frozen_copy=False, schema=declared)
+    unapplied(result)
+    assert "  note: and 3 more" in str(result)
 
 
 @pytest.mark.parametrize("ids", [None, ["1", "2", "3"]], ids=["removed", "retyped"])
@@ -1468,7 +1535,7 @@ def test_rows_tell_what_absent_column_fingerprints_do_not(store: Path) -> None:
     copy.unlink()
     again = verify(BEYOND, "orders", key="id", tolerances=LIMITS, directory=store)
     unapplied(again)
-    assert again.findings[0] == breaking("unattributed")
+    assert again.findings[1] == breaking("unattributed")
 
 
 def test_neither_text_nor_repr_holds_a_key_or_a_value(store: Path) -> None:

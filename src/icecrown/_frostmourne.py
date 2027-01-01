@@ -9,10 +9,11 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from icecrown._config import load_config
-from icecrown._errors import ConfigError, OptionError, SnapshotNameError
-from icecrown._gate import VerifyResult, accept, freeze, verify
-from icecrown._messages import bounded, counted, without_urls
-from icecrown._store import baseline_path, check_name, frozen_path
+from icecrown._errors import ConfigError, IcecrownError, OptionError, SnapshotNameError
+from icecrown._gate import VerifyResult, record, verify
+from icecrown._messages import bounded, without_urls
+from icecrown._options import given_options
+from icecrown._store import baseline_path, check_name, frozen_path, read_baseline
 
 if TYPE_CHECKING:
     import os
@@ -24,7 +25,8 @@ if TYPE_CHECKING:
 
     from icecrown._value_diff import Tolerance
 
-_HANDED_OVER = ("used", "recorded", "uncopied")
+# What a worker of pytest-xdist hands over: sets of names of `Run`.
+_HANDED_OVER = ("used", "new", "changed", "unchanged", "uncopied")
 
 
 @dataclass(slots=True)
@@ -36,6 +38,9 @@ class Run:
         accepts: Whether the run records baselines.
         used: The names of the snapshots that a test verified or recorded, whatever came of it.
         recorded: The names whose baseline the run recorded.
+        new: Those of them that had no baseline before.
+        changed: Those of them whose baseline is another one now.
+        unchanged: Those of them whose baseline is the same as before.
         uncopied: Those of them with tolerances but without the frozen copy that these need.
         contested: Those of them that more than one worker of pytest-xdist recorded.
     """
@@ -44,16 +49,28 @@ class Run:
     accepts: bool
     used: set[str] = field(default_factory=set)
     recorded: set[str] = field(default_factory=set)
+    new: set[str] = field(default_factory=set)
+    changed: set[str] = field(default_factory=set)
+    unchanged: set[str] = field(default_factory=set)
     uncopied: set[str] = field(default_factory=set)
     contested: set[str] = field(default_factory=set)
 
-    def handover(self) -> dict[str, set[str]]:
-        """Return the names, in the plain types that pytest-xdist can send."""
-        return {kind: getattr(self, kind) for kind in _HANDED_OVER}
+    def hand_over(self) -> dict[str, list[str]]:
+        """Return the names since the last call, in plain types, and forget them.
 
-    def take_over(self, names: Mapping[str, set[str]]) -> None:
+        Only `recorded` stays, so that a worker records each name once.
+        """
+        names = {kind: sorted(getattr(self, kind)) for kind in _HANDED_OVER}
+        for kind in _HANDED_OVER:
+            getattr(self, kind).clear()
+        return names
+
+    def take_over(self, names: Mapping[str, Sequence[str]]) -> None:
         """Add the names that a worker handed over."""
-        self.contested |= self.recorded & names["recorded"]
+        recorded = {*names["new"], *names["changed"], *names["unchanged"]}
+        # A worker hands a recorded name over once, so this one comes from another worker.
+        self.contested |= self.recorded & recorded
+        self.recorded |= recorded
         for kind in _HANDED_OVER:
             getattr(self, kind).update(names[kind])
 
@@ -97,8 +114,8 @@ class Frostmourne:
             table: The table to verify, or a reference to it, as for `icecrown.freeze`.
             name: The name of the snapshot. None makes one from the id of the test, for one table
                 of each test.
-            key: As for `icecrown.verify`. Not used while a baseline is recorded.
-            tolerances: As for `icecrown.verify`. Not used while a baseline is recorded.
+            key: As for `icecrown.verify`. Only checked while a baseline is recorded.
+            tolerances: As for `icecrown.verify`. Only checked while a baseline is recorded.
             schema: As for `icecrown.verify`, as each option below.
             rounding: As for `icecrown.verify`.
             row_order: As for `icecrown.verify`.
@@ -115,12 +132,10 @@ class Frostmourne:
         Raises:
             IcecrownError: As `icecrown.verify` does, or `icecrown.freeze` and `icecrown.accept`
                 for a baseline that is recorded; also an `OptionError` for a second table without
-                a name in one test.
+                a name in one test. Its traceback starts here, so that no value of the table gets
+                into the output of pytest.
         """
         __tracebackhide__ = True
-        path = baseline_path(self._run.store, self._default_name() if name is None else name)
-        name = path.stem  # plain text, also for a member of a string enumeration
-        self._run.used.add(name)
         options: dict[str, Any] = {
             "schema": schema,
             "rounding": rounding,
@@ -128,18 +143,36 @@ class Frostmourne:
             "column_order": column_order,
             "nan_is_null": nan_is_null,
             "index": index,
-            "url_env": url_env,
-            "directory": self._run.store,
         }
-        if self._run.accepts and name not in self._run.recorded:
-            options |= {"column_fingerprints": column_fingerprints, "frozen_copy": frozen_copy}
-            return self._record(table, name, options, has_tolerances=bool(tolerances))
+        limits: dict[str, Any] = {"key": key, "tolerances": tolerances, "url_env": url_env}
+        kept = {"column_fingerprints": column_fingerprints, "frozen_copy": frozen_copy}
+        try:
+            name = self._use(name)
+            if self._run.accepts and name not in self._run.recorded:
+                return self._record(table, name, given_options(**options), **limits, **kept)
+            return self._verify(table, name, **options, **limits)
+        except IcecrownError as err:
+            # pytest prints the arguments of the last frame that it shows, and those of an inner
+            # one can hold the values of the table. So the test has to be the last.
+            raise err.with_traceback(None) from None
+
+    def _use(self, name: str | None) -> str:
+        """Return the name of the snapshot, as a plain string, once the run counts it as used."""
+        path = baseline_path(self._run.store, self._default_name() if name is None else name)
+        self._run.used.add(path.stem)
+        return path.stem  # also for a member of a string enumeration
+
+    def _verify(
+        self, table: pa.Table | pd.DataFrame | str | os.PathLike[str], name: str, **options: Any
+    ) -> VerifyResult:
+        __tracebackhide__ = True
+        path = baseline_path(self._run.store, name)
         if not path.exists():
             pytest.fail(
                 f'No baseline for snapshot "{name}": there is no file {path}. To record it, run '
                 "pytest with --icecrown-accept, and commit the file."
             )
-        result = verify(table, name, key=key, tolerances=tolerances, **options)
+        result = verify(table, name, **options, directory=self._run.store)
         if not result:
             pytest.fail(str(result))
         return result
@@ -148,22 +181,21 @@ class Frostmourne:
         self,
         table: pa.Table | pd.DataFrame | str | os.PathLike[str],
         name: str,
-        options: Mapping[str, Any],
-        *,
-        has_tolerances: bool,
+        given: Mapping[str, object],
+        **options: Any,
     ) -> VerifyResult:
-        __tracebackhide__ = True
-        record = accept if baseline_path(self._run.store, name).exists() else freeze
-        # `freeze` has no None for an option that is left out.
-        given = {option: value for option, value in options.items() if value is not None}
-        soul = record(table, name, **given)
-        self._run.recorded.add(name)
-        if has_tolerances and not frozen_path(self._run.store, name).exists():
-            self._run.uncopied.add(name)
+        run = self._run
+        exists = baseline_path(run.store, name).exists()
+        earlier = read_baseline(run.store, name) if exists else None
+        soul = record(table, name, given, earlier=earlier, folder=run.store, **options)
+        run.recorded.add(name)
+        kind = run.new if earlier is None else run.unchanged if soul == earlier else run.changed
+        kind.add(name)
+        if options["tolerances"] and not frozen_path(run.store, name).exists():
+            run.uncopied.add(name)
         return VerifyResult(matches=True, baseline=soul, actual=soul, findings=())
 
     def _default_name(self) -> str:
-        __tracebackhide__ = True
         name = default_name(self._test_id)
         if self._gave_default:
             msg = (
@@ -211,9 +243,15 @@ def summarise(run: Run, *, unused: bool) -> list[str]:
     """Return the lines to show after a run: what it recorded, and the unused baselines if asked."""
     lines = []
     if run.recorded:
-        count = counted(len(run.recorded), "baseline")
-        lines.append(f"recorded {count} in {_folder(run)}. Commit the files:")
-        lines += _listed(bounded(sorted(run.recorded)))
+        # A name that two workers recorded can be of two kinds; the first says more.
+        changed = run.changed - run.new
+        kinds = {"new": run.new, "changed": changed}
+        kinds["unchanged"] = run.recorded - run.new - changed
+        counts = ", ".join(f"{len(names)} {kind}" for kind, names in kinds.items() if names)
+        moved = sorted(run.new | changed)
+        remedy = " Commit the files:" if moved else ""
+        lines.append(f"recorded baselines in {_folder(run)}: {counts}.{remedy}")
+        lines += _listed(bounded(moved))
     if run.uncopied:
         lines.append(
             "warning: the tolerances of these snapshots will not be applied, because that needs a "

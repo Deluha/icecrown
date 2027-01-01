@@ -239,15 +239,16 @@ def test_a_changed_declaration_is_an_error_until_it_is_accepted(run: Any, option
 
 def test_a_frozen_copy_follows_the_declaration_when_accepted(run: Any) -> None:
     copy = Path(".icecrown/frozen/orders.parquet")
+    stored = f"  baseline: {BASELINE}\n  frozen copy: {copy}\n"
     declare(f"{ORDERS}frozen_copy = true\n")
-    assert run("freeze", "orders")[0] == 0
+    assert run("freeze", "orders")[1].endswith(stored)
     copy.unlink()  # as in a clone
     assert run("verify", "orders")[0] == 0
-    assert run("accept", "orders")[0] == 0
+    assert run("accept", "orders")[1].endswith(stored)
     assert copy.exists()
     declare(ORDERS)
     assert run("verify", "orders")[0] == 0
-    assert run("accept", "orders")[0] == 0
+    assert "frozen copy:" not in run("accept", "orders")[1]
     assert not copy.exists()
 
 
@@ -692,7 +693,7 @@ def test_verify_without_a_copy_says_that_no_tolerance_was_applied(run: Any) -> N
     assert out.startswith(
         "orders: drift. 3 rows, as in the baseline.\n"
         "  changed: amount\n"
-        "  note: the declared tolerances were not applied, because there is no frozen copy"
+        '  note: the tolerances were not applied. No frozen copy for snapshot "orders": '
     )
 
 

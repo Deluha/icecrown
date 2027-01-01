@@ -732,7 +732,9 @@ these are its decisions, for the owner to review in the pull request.
     and so is another order of the columns or rows where the baseline declares that order.
   - When the rows cannot be compared, it is drift, and a note gives the reason: the copy is missing, damaged
     or of another baseline, or the key is null or repeated in the data. None of these is an exception,
-    because the data did differ from the baseline.
+    because the data did differ from the baseline. The note is a finding of the new public `FindingKind`
+    `tolerances_unapplied`. It is `breaking` and stands first, so that other notes cannot push it out of the
+    report.
   - `VerifyResult` gains `diff`, the `TableDiff` that decided, or `None`. `changed_columns` then names only
     the columns that moved beyond their tolerance. The baseline does not record key or tolerances, so the
     store format does not change. Exit codes stay.
@@ -751,7 +753,7 @@ these are its decisions, for the owner to review in the pull request.
   ```text
   orders: drift. 120 rows, as in the baseline.
     changed: amount
-    note: the declared tolerances were not applied, because there is no frozen copy ...
+    note: the tolerances were not applied. No frozen copy for snapshot "orders": ...
   ```
 
 - **The warning of `freeze`.** `icecrown freeze` and `icecrown accept` add a line that starts with
@@ -774,6 +776,8 @@ these are its decisions, for the owner to review in the pull request.
     baseline: .icecrown/snapshots/orders.json
   ```
 
+- **The copy in the output.** `icecrown freeze` and `icecrown accept` add a line `frozen copy: PATH` after
+  the `baseline:` line when they wrote one.
 - **`status`.** The two lines of Phase 2 stay. A snapshot that declares `frozen_copy` or `tolerances` and has
   a baseline but no copy reads `orders: has a baseline, no frozen copy`. The exit code stays 0.
 - **The fixture (commit 3).** `frostmourne` has one method:
@@ -792,6 +796,10 @@ these are its decisions, for the owner to review in the pull request.
     left at `None` is the recorded one, or the default of `freeze` for a new baseline.
     `column_fingerprints` and `frozen_copy` have an effect only then. A name that the same run has already
     recorded is verified instead, so two tests that share a name cannot overwrite each other unnoticed.
+  - While recording, `key` and `tolerances` are checked as a later `verify` checks them, before anything is
+    written, but not applied.
+  - The end of the output counts the new, changed and unchanged baselines, and names the new and changed
+    ones.
   - The store is `.icecrown/` in the root directory of pytest.
   - The default name is the test id in the letters that a name may have: `tests/test_orders.py::test_daily`
     becomes `tests.test_orders.test_daily`. When that loses something, as for capitals, parameters or a long
@@ -801,9 +809,10 @@ these are its decisions, for the owner to review in the pull request.
     declares for the command. It is asked for, and not printed by itself, because a run of some tests would
     call most baselines unused. It changes no exit code and deletes nothing.
   - With pytest-xdist the workers hand the names that they used and recorded to the main process, which
-    reports them once. Each file is written atomically. Tests that share a name and record it belong in one
-    worker. pytest-xdist becomes a development dependency, to test this; neither it nor pytest becomes a
-    runtime dependency.
+    reports them once. They go with the report of each test, so a crash loses at most the test that it
+    hit, and a name that two workers recorded, a replacement worker included, gives a warning. Each file
+    is written atomically. Tests that share a name and record it belong in one worker. pytest-xdist
+    becomes a development dependency, to test this; neither it nor pytest becomes a runtime dependency.
   - The class is `icecrown.pytest_plugin.Frostmourne`, for the annotation of a test argument. `import icecrown`
     imports neither pytest nor the plugin.
 - **The Actions example (commit 4)** is a section of the user guide and not a workflow of this repository.

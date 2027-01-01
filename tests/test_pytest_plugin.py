@@ -6,6 +6,7 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING
 
+import pandas as pd  # noqa: F401  # kept between the runs of pytester, as it loads only once
 import pyarrow as pa
 import pytest
 from hypothesis import given
@@ -21,7 +22,9 @@ if TYPE_CHECKING:
 pytest_plugins = ["pytester"]
 
 DAILY = "test_orders.test_daily"
-RECORDED = "recorded * in *snapshots. Commit the files:"
+NEW = "recorded baselines in *snapshots: 1 new. Commit the files:"
+# For a run in a process of its own. Its workers need a socket to each other, and none to a network.
+XDIST = ("--disable-socket", "--allow-unix-socket", "--icecrown-accept", "--icecrown-unused")
 
 
 def verify(arguments: str = "") -> str:
@@ -109,7 +112,7 @@ def test_accept_records_a_new_baseline_that_then_verifies(
     )
     result = run(pytester, "--icecrown-accept")
     result.assert_outcomes(passed=1)
-    result.stdout.fnmatch_lines(["*= icecrown =*", RECORDED, "  orders"])
+    result.stdout.fnmatch_lines(["*= icecrown =*", NEW, "  orders"])
     assert read_baseline(store, "orders").options.rounding == {"amount": 1}
     assert (store / "frozen" / "orders.parquet").exists()
     run(pytester).assert_outcomes(passed=1)
@@ -167,12 +170,114 @@ def test_tolerances_reach_verify(pytester: pytest.Pytester, store: Path) -> None
     run(pytester).assert_outcomes(passed=1)
 
 
+def test_accept_tells_what_moved(pytester: pytest.Pytester, store: Path) -> None:
+    for name in ("same", "other"):
+        freeze(store, name)
+    write_test(
+        pytester,
+        verify(", 'same'"),
+        "frostmourne.verify(pa.table({'amount': [9.0]}), 'other')",
+        verify(", 'orders'"),
+    )
+    result = run(pytester, "--icecrown-accept")
+    result.stdout.fnmatch_lines(
+        [
+            "recorded baselines in *snapshots: 1 new, 1 changed, 1 unchanged. Commit the files:",
+            "  orders",
+            "  other",
+            "=*",
+        ],
+        consecutive=True,
+    )
+    result = run(pytester, "--icecrown-accept")
+    result.stdout.fnmatch_lines(
+        ["recorded baselines in *snapshots: 3 unchanged.", "=*"], consecutive=True
+    )
+
+
+@pytest.mark.parametrize("earlier", [True, False])
+@pytest.mark.parametrize(
+    ("given", "problem"),
+    [
+        ("key='id'", "key is given without tolerances"),
+        ("tolerances={'amount': LIMIT}", "tolerances is given without a key"),
+        ("key='gone', tolerances={'amount': LIMIT}", "key names the column 'gone'"),
+        ("key='id', tolerances={'gone': LIMIT}", "tolerances names the column 'gone'"),
+        ("key='id', tolerances={'city': LIMIT}", "hashed as string"),
+    ],
+)
+def test_accept_refuses_what_a_later_verify_would_refuse(
+    pytester: pytest.Pytester, store: Path, *, given: str, problem: str, earlier: bool
+) -> None:
+    before = freeze(store, "orders") if earlier else None
+    write_test(
+        pytester,
+        "table = pa.table({'id': [1], 'amount': [1.0], 'city': ['Oslo']})",
+        "LIMIT = icecrown.Tolerance(absolute=0.5)",
+        f"frostmourne.verify(table, 'orders', {given})",
+    )
+    result = run(pytester, "--icecrown-accept")
+    result.assert_outcomes(failed=1)
+    result.stdout.fnmatch_lines([f"E *OptionError: *{problem}*"])
+    result.stdout.no_fnmatch_line("recorded*")
+    baseline = store / "snapshots" / "orders.json"
+    assert (baseline.read_text(encoding="utf-8") if baseline.exists() else None) == before
+
+
+@pytest.mark.parametrize(
+    ("line", "flags"),
+    [
+        (
+            "frostmourne.verify('pay.csv', 'pay', schema=pa.schema([('salary', pa.int64())]))",
+            ["--icecrown-accept"],
+        ),
+        ("frostmourne.verify(pay.table(), 'pay', rounding={'gone': 1})", ["--icecrown-accept"]),
+        ("frostmourne.verify(pay.frame(), 'pay')", ["--icecrown-accept"]),
+        ("frostmourne.verify(pay.frame(), 'pay')", []),
+    ],
+    ids=["csv", "rounding", "index", "index-verify"],
+)
+def test_an_error_shows_the_test_and_no_value_of_the_table(
+    pytester: pytest.Pytester, store: Path, line: str, flags: list[str]
+) -> None:
+    freeze(store, "pay")
+    (pytester.path / "pay.csv").write_text("name,salary\nalice,31337\nbob,n/a\n")
+    pytester.makepyfile(
+        pay="""
+        import pandas as pd
+        import pyarrow as pa
+
+        ROWS = {"name": ["alice", "bob"], "salary": [31337.0, 1.0]}
+
+        def table():
+            return pa.table(ROWS)
+
+        def frame():
+            return pd.DataFrame(ROWS).set_index("name")
+        """
+    )
+    write_test(pytester, "import pay", line)
+    result = run(pytester, *flags)
+    result.assert_outcomes(failed=1)
+    assert f">       {line}" in result.stdout.lines
+    result.stdout.fnmatch_lines(["E *icecrown.*Error: *"])
+    for value in ("alice", "31337", "n/a"):
+        assert value not in result.stdout.str()
+    result.stdout.no_fnmatch_line("*_frostmourne.py*")
+    result.stdout.no_fnmatch_line("*exception was the direct cause*")
+
+
 @pytest.mark.parametrize("copied", [True, False])
 def test_accept_warns_of_tolerances_without_a_frozen_copy(
     pytester: pytest.Pytester, *, copied: bool
 ) -> None:
-    limits = "{'amount': icecrown.Tolerance(absolute=0.5)}"
-    write_test(pytester, verify(f", 'orders', tolerances={limits}, frozen_copy={copied}"))
+    write_test(
+        pytester,
+        "table = pa.table({'id': [1], 'amount': [1.0]})",
+        "limits = {'amount': icecrown.Tolerance(absolute=0.5)}",
+        f"given = {{'key': 'id', 'tolerances': limits, 'frozen_copy': {copied}}}",
+        "frostmourne.verify(table, 'orders', **given)",
+    )
     result = run(pytester, "--icecrown-accept")
     result.assert_outcomes(passed=1)
     if copied:
@@ -257,6 +362,15 @@ def test_unused_says_none_and_changes_no_exit_code(pytester: pytest.Pytester, st
     result.stdout.fnmatch_lines(["*= icecrown =*", "unused baselines: none"])
 
 
+def test_a_run_that_only_collects_lists_no_unused_baselines(
+    pytester: pytest.Pytester, store: Path
+) -> None:
+    freeze(store, DAILY)
+    write_test(pytester, verify())
+    result = run(pytester, "--icecrown-unused", "--collect-only")
+    result.stdout.no_fnmatch_line("unused baselines*")
+
+
 def test_unused_says_when_icecrown_toml_is_not_valid(
     pytester: pytest.Pytester, store: Path
 ) -> None:
@@ -287,12 +401,11 @@ def test_parallel_workers_report_once(pytester: pytest.Pytester, store: Path) ->
             frostmourne.verify(pa.table({"amount": [1]}))
         """
     )
-    flags = ("-n2", "--dist=loadgroup", "--disable-socket", "--allow-unix-socket")
-    result = pytester.runpytest_subprocess(*flags, "--icecrown-accept", "--icecrown-unused")
+    result = pytester.runpytest_subprocess("-n2", "--dist=loadgroup", *XDIST)
     result.assert_outcomes(passed=7)
     result.stdout.fnmatch_lines(
         [
-            "recorded 7 baselines in *",
+            "recorded baselines in *: 7 new. Commit the files:",
             *(f"  many{number}" for number in range(6)),
             f"  {DAILY}",
             "unused baselines: 1 in *",
@@ -300,7 +413,7 @@ def test_parallel_workers_report_once(pytester: pytest.Pytester, store: Path) ->
         ],
         consecutive=True,
     )
-    assert result.stdout.str().count("recorded 7 baselines") == 1
+    assert result.stdout.str().count("recorded baselines") == 1
     result.stdout.no_fnmatch_line("warning:*")
 
 
@@ -325,16 +438,58 @@ def test_a_name_that_two_workers_recorded_gives_a_warning(
         """
     )
     # Each worker runs the test, so the placement does not depend on time.
-    flags = ("-n2", "--dist=each", "--disable-socket", "--allow-unix-socket")
-    result = pytester.runpytest_subprocess(*flags, "--icecrown-accept")
+    result = pytester.runpytest_subprocess("-n2", "--dist=each", *XDIST)
     assert result.ret == pytest.ExitCode.OK
     result.assert_outcomes(passed=2)
     result.stdout.fnmatch_lines(
-        ["recorded 1 baseline in *", "  orders", "warning: more than one worker *", "  orders"],
+        [NEW, "  orders", "warning: more than one worker *", "  orders"],
         consecutive=True,
     )
     assert result.stdout.str().count("more than one worker") == 1
     assert read_baseline(store, "orders").row_count == 2
+
+
+def write_stop(pytester: pytest.Pytester, stop: str, *names: str) -> None:
+    """Write a test that verifies for each name, and after the first one a test that stops."""
+    lines = ["import os", "import pyarrow as pa", "import pytest", f"def test_stop():\n    {stop}"]
+    for place, name in enumerate(names):
+        call = f"frostmourne.verify(pa.table({{'amount': [{place}]}}), '{name}')"
+        lines.insert(3 + 2 * place, f"def test_{place}(frostmourne):\n    {call}")
+    pytester.makepyfile(test_orders="\n".join(lines))
+
+
+@pytest.mark.parametrize("names", [("a", "b"), ("a", "a")], ids=["apart", "shared"])
+def test_a_crashed_worker_loses_only_the_test_it_hit(
+    pytester: pytest.Pytester, store: Path, names: tuple[str, str]
+) -> None:
+    freeze(store, "old")
+    write_stop(pytester, "os._exit(1)", *names)
+    # One worker at a time, so the second test runs in the one that replaces the crashed one.
+    result = pytester.runpytest_subprocess("-n1", *XDIST)
+    result.assert_outcomes(passed=2, failed=1)
+    kept = sorted(set(names))
+    lines = [f"recorded baselines in *: {len(kept)} new. Commit the files:"]
+    lines += [f"  {name}" for name in kept]
+    if len(kept) == 1:
+        lines += ["warning: more than one worker *", "  a"]
+    result.stdout.fnmatch_lines([*lines, "unused baselines: 1 in *", "  old"], consecutive=True)
+    if len(kept) == 2:
+        result.stdout.no_fnmatch_line("warning:*")
+
+
+def test_an_exit_in_a_worker_keeps_what_it_recorded(pytester: pytest.Pytester) -> None:
+    write_stop(pytester, "pytest.exit('enough')", "a", "b")
+    result = pytester.runpytest_subprocess("-n1", *XDIST)
+    assert result.ret != pytest.ExitCode.OK
+    result.stdout.fnmatch_lines([NEW, "  a", "unused baselines: none"], consecutive=True)
+    result.stdout.no_fnmatch_line("warning:*")
+
+
+def test_without_workers_pytest_xdist_changes_nothing(pytester: pytest.Pytester) -> None:
+    write_test(pytester, verify(", 'orders'"))
+    result = run(pytester, "-n0", "--icecrown-accept")
+    result.assert_outcomes(passed=1)
+    result.stdout.fnmatch_lines([NEW, "  orders", "=*"], consecutive=True)
 
 
 def test_the_package_imports_neither_pytest_nor_the_plugin() -> None:
