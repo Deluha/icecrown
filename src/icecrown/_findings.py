@@ -47,6 +47,8 @@ class FindingKind(StrEnum):
         UNCOMPARED: The rows were not compared, because the columns that this needs differ.
         ROWS_REORDERED: The rows that both sides have are in another order.
         UNKEYED: Rows differ, and without a key they are only counted.
+        TOLERANCES_UNAPPLIED: The content differs, and the rows could not be compared to apply the
+            tolerances.
     """
 
     CHANGED = "changed"
@@ -65,6 +67,7 @@ class FindingKind(StrEnum):
     UNCOMPARED = "uncompared"
     ROWS_REORDERED = "rows_reordered"
     UNKEYED = "unkeyed"
+    TOLERANCES_UNAPPLIED = "tolerances_unapplied"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

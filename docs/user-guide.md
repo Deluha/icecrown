@@ -70,6 +70,28 @@ When the new table no longer has a column that the recorded `schema` or `roundin
 and it does not replace a baseline file that cannot be read: restore that file, or delete it and freeze the
 snapshot again. When `accept` refuses anything, it writes nothing.
 
+`icecrown accept NAME` also prints what moved from the earlier baseline to the new one:
+
+```text
+orders: accepted. 1200 rows, 3 columns. The earlier baseline had 1200 rows.
+  changed: amount
+  baseline: .icecrown/snapshots/orders.json
+  Commit the baseline file, and say in the message why the data changed.
+```
+
+- The lines are those of [`verify`](#the-result). `changed` names every column that kept its type when the
+  number of rows changed, because a column fingerprint covers that number. Notes also tell of what changes
+  the baseline and no fingerprint, such as another storage type or another order of the columns.
+- The values are compared only when both baselines have the same [capture options](#options), because the
+  same data has other fingerprints under other options. Otherwise a note names the options that changed. The
+  columns and their types are compared all the same, as each baseline records them.
+- When the values were not compared, or only such notes remain, the last line asks why the baseline changed,
+  and not why the data did.
+- With `frozen_copy = true`, a line `frozen copy:` with the path of the copy follows that of the baseline.
+- When nothing moved, the first line says that the baseline is the same as before, and there is nothing to
+  commit. Only a copy that your repository [commits](#what-the-store-reveals) can still differ, because it
+  holds what the fingerprint [leaves out](#read-a-frozen-copy).
+
 ### What to commit
 
 Commit the baselines, `.icecrown/snapshots/*.json`, and `.icecrown/.gitignore`, whose one line
@@ -94,7 +116,8 @@ that line yourself.
 
 `verify` uses the options that the baseline recorded, so it needs only the table, the name and the
 `directory`. It accepts the first six as well, and raises an `OptionError` when one differs from the
-recorded value. A baseline does not record `url_env`.
+recorded value. A baseline does not record `url_env`, nor the `key` and the `tolerances` that
+[`verify` can apply](#tolerances-in-verify).
 
 Rounding does not absorb every small difference: two values that differ only in the last bit can lie on
 either side of a rounding boundary, and then round to different results. With `rounding={"amount": 2}`,
@@ -120,14 +143,15 @@ characters. These attributes hold everything:
 
 | Attribute | Holds |
 |---|---|
-| `matches` | Whether the fingerprints are equal and every column fits its declared type |
+| `matches` | Whether the schema is equal, also with tolerances; the values are equal, or [within the tolerances](#tolerances-in-verify); and every column fits its declared type |
 | `baseline`, `actual` | What was recorded of the frozen table, and the same of this one |
 | `findings` | Each difference, and what else is worth knowing, as a [`Finding`](#findings) |
-| `changed_columns` | Columns with other values, or, when the number of rows changed, every column that kept its type |
+| `changed_columns` | Columns with other values, or, when the number of rows changed, every column that kept its type; where [tolerances](#tolerances-in-verify) were applied, only the columns with a value beyond its tolerance |
 | `added_columns`, `removed_columns` | Columns that only this table has, or only the baseline |
 | `retyped_columns` | Columns of another logical type, such as a float that was an integer |
 | `unfit_columns` | Columns that do not fit the type that the schema declares |
 | `notes` | What else is worth knowing, such as another time zone or decimal scale; there can be notes on a match too |
+| `diff` | The [`TableDiff`](#compare-rows) with the frozen copy, when [tolerances](#tolerances-in-verify) needed one, otherwise `None` |
 
 The tuples of column names and the notes are derived from `findings`. A table can drift without a changed
 column: the same values, paired differently across rows, are reported as a note.
@@ -172,6 +196,8 @@ A dash means that the comparison never reports the kind:
 | `scale` | `info` | `info` | The column has another decimal scale | The two scales, `none` for none |
 | `storage` | – | `info` | The column is stored as another Arrow type; not said of a retyped or unfit column | The two Arrow types, such as `int32` and `int64` |
 | `nulls` | – | `info` | The column holds nulls on one side only | `none` and `some`, or the reverse |
+| `rows_reordered` | `breaking` | – | The rows that both have are in another order; in `verify` only where [tolerances](#tolerances-in-verify) were applied and `row_order` is on | |
+| `tolerances_unapplied` | `breaking` | – | The content differs, and the [tolerances](#tolerances-in-verify) were not applied; `detail` says why | |
 
 A [row diff](#compare-rows) reports the columns as a schema diff does, and three more kinds, each about
 the whole table:
@@ -179,7 +205,7 @@ the whole table:
 | Kind | Severity | Says |
 |---|---|---|
 | `uncompared` | `breaking` | The rows were not compared; `detail` names the key columns that are the reason, if any |
-| `rows_reordered` | `breaking` | The rows that both sides have are in another order; only beside a soul with `row_order` |
+| `rows_reordered` | `breaking` | As in `verify`; only beside a soul with `row_order` |
 | `unkeyed` | `info` | Rows differ, and only a key can tell which of them changed |
 
 ### Compare two schemas
@@ -337,6 +363,52 @@ diff: equal. 120 rows.
   further apart than a float can hold, about 1.8e308, never pass.
 - **With `rounding`**, two values are equal when they round to the same number, or when the unrounded values
   are within the tolerance.
+
+#### Tolerances in `verify`
+
+`verify` takes the same `key` and `tolerances`, one never without the other. They need a snapshot with a
+[frozen copy](#options), because a baseline holds no values:
+
+```python
+icecrown.freeze(orders, "orders", frozen_copy=True)
+
+limits = {"amount": icecrown.Tolerance(absolute=0.01)}
+print(icecrown.verify(todays_orders, "orders", key="order_id", tolerances=limits))
+```
+
+```text
+orders: match. 120 rows.
+  within tolerance: 3 rows
+```
+
+When the fingerprints are equal, the table matches and the copy is not read. Otherwise the rows of the copy
+decide, and the report of a drift gives the counts of a row diff:
+
+```text
+orders: drift. 1 row added, 2 rows changed. 120 rows before, 121 rows after.
+  changed amount: 2 rows, largest move 4.5
+  within tolerance: 3 rows
+```
+
+- **`verify` stays stricter than `diff`.** An added column is drift, whatever the rows say. So is another
+  order of the columns with `column_order`.
+- **When the rows cannot be compared**, the table has drifted, and a note says why the tolerances were not
+  applied: the copy is missing, damaged or of another baseline, a key is null or repeated, or a key column is
+  missing or has another type. The rest of the report is then that of a `verify` without tolerances. To get a
+  copy back, restore the file. A new one from `accept` makes the current data the baseline, drift included,
+  and helps only from the next change on.
+- **A tolerance that cannot apply**, such as one for an unknown column, is an `OptionError` on every run, also
+  when nothing drifted.
+- **With `rounding`**, the check of the copy cannot notice a change that rounding hides, nor the rest of
+  [this list](#read-a-frozen-copy). The tolerances then apply to the values that the copy holds.
+- **The largest move** in the report can give a value away when one side is 0, as [for `diff`](#compare-rows).
+
+Git ignores the copies [by default](#what-to-commit), so a CI job with a fresh checkout has none and reports
+any difference of a float as drift. There are two ways out:
+
+- **Commit a small copy**, at the price of [cell values in version control](#what-the-store-reveals).
+- **Compare two sources** when the data is too large to commit: run the pipeline twice, once with the code
+  before the change and once with the code after it, and give both results to [`diff`](#compare-rows).
 
 ### Read a frozen copy
 
@@ -574,16 +646,18 @@ url_env = "WAREHOUSE_URL"  # default ICECROWN_DB_URL
 The name of a snapshot follows `snapshots.`, and stands in quotes when it holds a dot:
 `[snapshots."orders.v2"]`. `source` is a [reference](#references) and the only key that is required; a
 relative path in it starts at the folder of the file. `key` and `tolerances` are for
-[`icecrown diff NAME`](#diff-from-the-command-line) alone. The other keys are
+[`icecrown diff NAME`](#diff-from-the-command-line) and `icecrown verify NAME`. The other keys are
 [the options of `freeze`](#options), with the same defaults:
 
 - `schema` gives each type by the name that pyarrow prints for it, one of the
   [type names](reference/store-format.md#type-names) of a baseline: a `pyarrow.float64()` is `"double"`.
 - `url_env` is only for a [database](#databases), and names the environment variable. The URL itself never
   belongs in the file.
-- `key` lists the columns that [identify a row](#compare-rows), also when there is only one.
+- `key` lists the columns that [identify a row](#compare-rows), also when there is only one. Without
+  `tolerances`, `icecrown verify` has no use for it.
 - `tolerances` gives for a column its `absolute` [tolerance](#tolerances), its `relative` one, or both. It
-  needs a `key`. `icecrown verify` applies none of them.
+  needs a `key`, and for [`icecrown verify`](#tolerances-in-verify) also `frozen_copy = true`, without which
+  `icecrown freeze` and `icecrown accept` print a warning.
 - `index` is not a key, because a reference is never a DataFrame.
 
 The file is the whole declaration: an option that it leaves out has its default, whatever the baseline
@@ -602,13 +676,13 @@ takes effect at the next `icecrown accept`. An unknown key, a value of another t
 | Command | Does |
 |---|---|
 | `icecrown freeze NAME` | Records the baseline of a snapshot that has none |
-| `icecrown verify NAME` | Compares the data with the baseline |
-| `icecrown accept NAME` | Replaces the baseline with one of the current data, and with the options that the file declares now |
+| `icecrown verify NAME` | Compares the data with the baseline, [within the tolerances](#tolerances-in-verify) that the file declares |
+| `icecrown accept NAME` | Replaces the baseline with one of the current data, and with the options that the file declares now, and says [what moved](#accept-a-change) |
 | `icecrown diff NAME` | [Compares the rows](#diff-from-the-command-line) of the frozen copy with those of the source |
 | `icecrown diff BEFORE AFTER` | Compares the rows of two [references](#references) |
 | `icecrown diff --schema NAME` | [Compares the schema](#compare-two-schemas) of the baseline with that of the source |
 | `icecrown diff --schema BEFORE AFTER` | Compares the schemas of two [references](#references) |
-| `icecrown status` | Lists the declared snapshots and whether each has a baseline, without reading any data |
+| `icecrown status` | Lists the declared snapshots and whether each has a baseline, and the frozen copy that it needs, without reading any data |
 | `icecrown --version` | Prints the version |
 
 ```console
@@ -621,8 +695,18 @@ $ icecrown verify orders
 orders: drift. 1200 rows, as in the baseline.
   changed: amount
 $ icecrown accept orders
-orders: accepted. 1200 rows, 3 columns.
+orders: accepted. 1200 rows, 3 columns. The earlier baseline had 1200 rows.
+  changed: amount
   baseline: .icecrown/snapshots/orders.json
+  Commit the baseline file, and say in the message why the data changed.
+```
+
+`icecrown status` adds `no frozen copy` to a snapshot that has a baseline, declares `frozen_copy = true` or
+`tolerances`, and has no copy in the store folder, as in a fresh clone:
+
+```console
+$ icecrown status
+orders: has a baseline, no frozen copy
 ```
 
 All of them but `--version` take these flags, after the name of the command:
@@ -697,8 +781,8 @@ be a usage error.
 | Code | Meaning |
 |---|---|
 | 0 | The data matches, or the command did what it was asked to |
-| 1 | Drift; in `diff`, a row that differs beyond the tolerances or a breaking change, or with `--strict` also a warning |
-| 2 | A mistake in the arguments, in `icecrown.toml` or in an option, an environment variable that is not set, a missing extra or database driver, a baseline that cannot be used, a frozen copy that is missing or cannot be used, or a file that the system refuses to read or write, such as one in the store folder |
+| 1 | Drift, also when `verify` could not apply the declared tolerances; in `diff`, a row that differs beyond the tolerances or a breaking change, or with `--strict` also a warning |
+| 2 | A mistake in the arguments, in `icecrown.toml` or in an option, an environment variable that is not set, a missing extra or database driver, a baseline that cannot be used, in `diff` a frozen copy that is missing or cannot be used, or a file that the system refuses to read or write, such as one in the store folder |
 | 3 | The snapshot has no baseline |
 | 4 | The source cannot be read, or holds data that cannot be fingerprinted |
 | 5 | An unexpected internal error. Its text is not shown, because it can hold a value; please report it |
@@ -712,6 +796,150 @@ broken installation runs `icecrown --version` first:
 icecrown --version || exit 5
 icecrown verify orders
 ```
+
+### In pytest
+
+With Icecrown installed, pytest 7.0 or later has the fixture `frostmourne`, which verifies a table inside a test:
+
+```python
+def test_daily_orders(frostmourne):
+    frostmourne.verify(build_orders(), rounding={"amount": 2})
+```
+
+Drift fails the test with [the report](#the-result). `verify` takes the arguments of `icecrown.verify` except
+`directory`, and returns the result when the table matches. The store is `.icecrown/` in the root directory
+of pytest. To annotate the argument of a test, import the class:
+`from icecrown.pytest_plugin import Frostmourne`.
+
+**Record a baseline.** A snapshot without a baseline fails its test, and a run without the flag never writes
+one. This records the baseline of each snapshot that the run verifies, in place of any earlier one:
+
+```bash
+pytest tests/test_orders.py --icecrown-accept
+```
+
+Name the tests whose change you intend, look at the difference in version control, and
+[commit the files](#what-to-commit). A CI job must run without this flag, because with it a test accepts
+whatever its table holds. In such a run:
+
+- An option that the test leaves out keeps its recorded value, as for [`accept`](#accept-a-change), or has the
+  default of `freeze` for a new baseline. `column_fingerprints` and `frozen_copy` have an effect only here.
+- `key` and `tolerances` are not applied, but what a later `verify` would refuse, such as a key without
+  tolerances or a tolerance for an unknown column, fails the test and writes nothing. Tolerances
+  [need a frozen copy](#tolerances-in-verify), and the end of the output warns when a snapshot has them
+  without `frozen_copy=True`.
+- A name that the run has already recorded is verified instead, so a second test with the same name and
+  another table fails.
+- The end of the output counts the new, changed and unchanged baselines, and names the new and changed ones:
+
+```text
+recorded baselines in /home/me/shop/.icecrown/snapshots: 1 new, 1 changed, 12 unchanged. Commit the files:
+  invoices
+  orders
+```
+
+**The default name.** Without a name, the snapshot is called after the test: `test_daily` in
+`tests/test_orders.py` is `tests.test_orders.test_daily`. When that leaves something out, such as a capital, a
+test class, a parameter or the end of a long name, a short hash of the test id follows. A renamed or moved test
+therefore has another name, and no baseline under it. A test that verifies two tables names at least one of
+them; a second table without a name is an `OptionError`:
+
+```python
+def test_report(frostmourne):
+    frostmourne.verify(build_orders(), "orders")
+    frostmourne.verify(build_invoices(), "invoices")
+```
+
+**Unused baselines.** `pytest --icecrown-unused` lists at the end the baselines that no test of the run used,
+without those that [`icecrown.toml`](#the-configuration-file) in the root directory declares. Use it with the
+whole suite: a test that was skipped, left out or not reached, or that crashed its worker, did not use its
+baseline. The flag deletes nothing and does not change the exit code. With `--collect-only` there is no list.
+
+**Parallel runs.** Both flags work with pytest-xdist, and the output has one report for all workers. Each test
+reports on its own, so a crash, `pytest.exit` or Ctrl+C in a terminal loses at most the tests that were
+running. A signal sent to the main process alone can lose more. A baseline that a lost test had recorded is on
+disk, but not in the report: look at the difference in version control.
+
+Workers do not know what another one has recorded, so with `--icecrown-accept`, tests that share a name belong
+in one worker: give them the same `xdist_group` mark and run with `--dist loadgroup`. When several workers did
+record one name, the last baseline written is kept, and the output warns of it. With a frozen copy, the
+baseline and the copy can then come from different workers, and not belong together. Fix the tests and record
+the name again. A worker that replaces a crashed one counts as another worker.
+
+**Values in the output.** The report of a drift and the errors of Icecrown hold no value of the table,
+apart from the [largest move](#tolerances-in-verify), and pytest shows the line of the test, not the code
+inside `verify`. An unexpected error does show the code inside, and its arguments and text can hold
+values: a bug in Icecrown, or a timeout that stops the test there. And pytest prints the arguments of a
+failing test, as for any test, and so the start of a table that is one, such as a fixture. To keep
+arguments out of the log, run pytest with `--tb=short`, and without `--showlocals`. The text of an
+unexpected error still shows.
+
+**Turn it off.** pytest loads the plugin, and with it pyarrow, in every run of the environment. The flag
+`-p no:icecrown` turns it off.
+
+### In GitHub Actions
+
+This workflow verifies two snapshots on each pull request and writes the reports to the summary of the job:
+
+```yaml
+name: Snapshots
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install icecrown
+      - run: python build_exports.py  # the step that builds your data
+      - name: Verify the snapshots
+        shell: bash
+        run: |
+          icecrown --version
+          code=0
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          for name in orders ledger; do
+            icecrown verify "$name" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || code=1
+          done
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+```
+
+- **`shell: bash` is needed.** It makes a pipe fail when `icecrown` does. Without it the exit code is that of
+  `tee`, and drift passes.
+- **The token can only read.** Nothing in the job writes to the repository, so a baseline changes only in a
+  commit that somebody makes after `icecrown accept`.
+- **Pull requests from forks** work for snapshots of files and of data that the run builds. GitHub passes no
+  secrets to them, so a snapshot of a [database](#databases) cannot run there. Do not switch to
+  `pull_request_target` to reach the secret: the job checks out and runs the code of the fork, which could
+  then read it.
+- **Tolerances** need the [frozen copy](#tolerances-in-verify) in the checkout. The summary then gives the
+  largest move, which can [give a value away](#compare-rows) when one side is 0.
+- **Pin the actions** to a commit if your repository asks for it. The tags above can move.
+
+A database needs the `sql` extra and a [driver](#databases), so for PostgreSQL the install step above becomes
+`pip install "icecrown[sql]" "psycopg[binary]"`. Give the step that verifies the URL from a secret, and only on
+branches of your own repository. `!cancelled()` runs it also when the step before it found drift:
+
+```yaml
+      - name: Verify the snapshot of the database
+        if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
+        env:
+          ICECROWN_DB_URL: ${{ secrets.ICECROWN_DB_URL }}
+        run: icecrown verify monthly
+```
+
+Pull requests of Dependabot do not get these secrets either, and the step fails there. Store the URL as a
+Dependabot secret too, or skip the step for them.
 
 ### DataFrames
 

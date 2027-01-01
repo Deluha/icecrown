@@ -53,5 +53,20 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   by flags such as `--key`. Rows that differ exit with 1. `thaw`
   [returns the table of a frozen copy](docs/user-guide.md#read-a-frozen-copy), and the user guide shows how
   to [keep one state per period](docs/user-guide.md#keeping-one-state-per-period).
+- Phase 5, Deathbringer Saurfang: `verify` takes a `key` and `tolerances`, and `icecrown verify` applies those
+  that `icecrown.toml` declares. When the content differs, the rows of the frozen copy decide, and a table
+  whose values moved only [within the tolerances](docs/user-guide.md#tolerances-in-verify) matches.
+  `VerifyResult.diff` holds the `TableDiff`. Without a copy or a key that can be used it is drift, and a
+  breaking finding of the new kind `tolerances_unapplied` says why. `icecrown freeze` and `icecrown accept`
+  name the frozen copy that they wrote, and warn when the file declares tolerances without
+  `frozen_copy = true`. `icecrown accept` says
+  [what moved](docs/user-guide.md#accept-a-change) from the earlier baseline to the new one, and
+  `icecrown status` says when a snapshot lacks the frozen copy that it needs. The user guide shows how to
+  [verify in GitHub Actions](docs/user-guide.md#in-github-actions).
+- Phase 5, the [pytest plugin](docs/user-guide.md#in-pytest): the fixture `frostmourne`, whose `verify` fails
+  a test on drift and on a missing baseline, and names a snapshot after its test unless it is given a name.
+  `--icecrown-accept` records the baselines of the run and says which are new or changed, and
+  `--icecrown-unused` lists those that no test used.
+  Both work with pytest-xdist. `icecrown.pytest_plugin.Frostmourne` is the class of the fixture.
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main

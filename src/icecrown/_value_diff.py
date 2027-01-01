@@ -44,7 +44,7 @@ _PLACES = {"s": 0, "ms": 3, "us": 6, "ns": 9}
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Tolerance:
-    """How far a value may move before `diff` calls it changed.
+    """How far a value may move before `diff` and `verify` call it changed.
 
     A value passes when it is within the absolute or the relative tolerance. A null, a NaN and an
     infinity never pass.

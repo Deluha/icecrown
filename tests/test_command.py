@@ -30,6 +30,7 @@ SECRET = "hunter2"  # noqa: S105  # not a password, but what must not be shown
 URL = f"postgresql://user:{SECRET}@host/shop"
 ORDERS = '[snapshots.orders]\nsource = "orders.csv"\n'
 BASELINE = Path(".icecrown/snapshots/orders.json")
+COMMIT = "  Commit the baseline file, and say in the message why the data changed.\n"
 
 
 @pytest.fixture(autouse=True)
@@ -83,7 +84,11 @@ def test_freeze_verify_and_accept(run: Any) -> None:
     drift = "orders: drift. 2 rows, as in the baseline.\n  changed: amount\n"
     assert run("verify", "orders") == (1, drift, "")
     write("id\n1\n")
-    assert run("accept", "orders") == (0, f"orders: accepted. 1 row, 1 column.\n{baseline}", "")
+    report = (
+        "orders: accepted. 1 row, 1 column. The earlier baseline had 2 rows.\n"
+        f"  changed: id\n  removed: amount\n{baseline}{COMMIT}"
+    )
+    assert run("accept", "orders") == (0, report, "")
     assert run("verify", "orders") == (0, "orders: match. 1 row.\n", "")
 
 
@@ -92,6 +97,76 @@ def test_status_reads_neither_a_source_nor_a_baseline(run: Any) -> None:
     BASELINE.parent.mkdir(parents=True)
     BASELINE.write_text("not JSON", encoding="utf-8")
     assert run("status") == (0, "z: no baseline\norders: has a baseline\n", "")
+
+
+@pytest.mark.parametrize(
+    "declared",
+    [
+        "frozen_copy = true\n",
+        'key = ["id"]\ntolerances = { amount = { absolute = 1 } }\n',
+    ],
+    ids=["frozen-copy", "tolerances"],
+)
+def test_status_tells_of_a_missing_frozen_copy(run: Any, declared: str) -> None:
+    declare(f"{ORDERS}{declared}")
+    assert run("status") == (0, "orders: no baseline\n", "")
+    BASELINE.parent.mkdir(parents=True)
+    BASELINE.write_text("not JSON", encoding="utf-8")
+    assert run("status") == (0, "orders: has a baseline, no frozen copy\n", "")
+    assert run("status", "-q") == (0, "", "")
+    copy = Path(".icecrown/frozen/orders.parquet")
+    copy.parent.mkdir()
+    copy.write_text("not Parquet", encoding="utf-8")
+    assert run("status") == (0, "orders: has a baseline\n", "")
+    copy.unlink()
+    declare(ORDERS)
+    assert run("status") == (0, "orders: has a baseline\n", "")
+
+
+def days(rows: int, amount: float = 1.5) -> pa.Table:
+    return pa.table({"order_id": range(rows), "amount": [amount] * rows, "day": ["mon"] * rows})
+
+
+@pytest.mark.parametrize(
+    ("earlier", "changed"),
+    [
+        (days(1200, 2.5), "amount"),
+        # A column fingerprint covers the number of rows, as in `verify`.
+        (days(1180), "order_id, amount, day"),
+    ],
+    ids=["values", "rows-added"],
+)
+def test_accept_says_what_moved(run: Any, earlier: pa.Table, changed: str) -> None:
+    declare('[snapshots.orders]\nsource = "orders.parquet"\n')
+    pq.write_table(earlier, "orders.parquet")
+    assert run("freeze", "orders")[0] == 0
+    pq.write_table(days(1200), "orders.parquet")
+    report = (
+        "orders: accepted. 1200 rows, 3 columns. "
+        f"The earlier baseline had {earlier.num_rows} rows.\n"
+        f"  changed: {changed}\n"
+        f"  baseline: {BASELINE}\n"
+        "  Commit the baseline file, and say in the message why the data changed.\n"
+    )
+    assert run("accept", "orders") == (0, report, "")
+    same = (
+        "orders: accepted. 1200 rows, 3 columns. The baseline is the same as before.\n"
+        f"  baseline: {BASELINE}\n"
+    )
+    assert run("accept", "orders") == (0, same, "")
+
+
+def test_accept_does_not_blame_the_data_for_a_changed_option(run: Any) -> None:
+    assert run("freeze", "orders")[0] == 0
+    declare(f'{ORDERS}schema = {{ amount = "double" }}\nrounding = {{ amount = 1 }}\n')
+    report = (
+        "orders: accepted. 2 rows, 2 columns. The earlier baseline had 2 rows.\n"
+        "  retyped: amount (was string, now float)\n"
+        "  note: changed options: schema, rounding; the values were not compared\n"
+        f"  baseline: {BASELINE}\n"
+        "  Commit the baseline file, and say in the message why it changed.\n"
+    )
+    assert run("accept", "orders") == (0, report, "")
 
 
 @pytest.mark.parametrize("text", ["", "[snapshots]\n"])
@@ -164,15 +239,16 @@ def test_a_changed_declaration_is_an_error_until_it_is_accepted(run: Any, option
 
 def test_a_frozen_copy_follows_the_declaration_when_accepted(run: Any) -> None:
     copy = Path(".icecrown/frozen/orders.parquet")
+    stored = f"  baseline: {BASELINE}\n  frozen copy: {copy}\n"
     declare(f"{ORDERS}frozen_copy = true\n")
-    assert run("freeze", "orders")[0] == 0
+    assert run("freeze", "orders")[1].endswith(stored)
     copy.unlink()  # as in a clone
     assert run("verify", "orders")[0] == 0
-    assert run("accept", "orders")[0] == 0
+    assert run("accept", "orders")[1].endswith(stored)
     assert copy.exists()
     declare(ORDERS)
     assert run("verify", "orders")[0] == 0
-    assert run("accept", "orders")[0] == 0
+    assert "frozen copy:" not in run("accept", "orders")[1]
     assert not copy.exists()
 
 
@@ -584,6 +660,75 @@ def test_diff_agrees_with_verify(
     code = 0 if (nan_is_null if same is None else same) else 1
     assert run("verify", "orders")[0] == code
     assert run("diff", "orders")[0] == code
+
+
+TOLERANT = 'key = ["id"]\ntolerances = { amount = { absolute = 0.01 } }\n'
+
+
+def test_verify_applies_the_declared_tolerances(run: Any) -> None:
+    declare(f"{PARQUET}{TOLERANT}")
+    save(BEFORE)
+    assert run("freeze", "orders")[0] == 0
+    save(with_column("amount", [1.004, VALUE, 3.0]))
+    report = "orders: match. 3 rows.\n  within tolerance: 1 row\n"
+    assert run("verify", "orders") == (0, report, "")
+    save(with_column("amount", [1.004, VALUE, 7.5]))
+    report = (
+        "orders: drift. 1 row changed. 3 rows before, 3 rows after.\n"
+        "  changed amount: 1 row, largest move 4.5\n"
+        "  within tolerance: 1 row\n"
+    )
+    assert run("verify", "orders") == (1, report, "")
+
+
+def test_verify_without_a_copy_says_that_no_tolerance_was_applied(run: Any) -> None:
+    declare(f"{PARQUET}{TOLERANT}")
+    save(BEFORE)
+    assert run("freeze", "orders")[0] == 0
+    Path(".icecrown/frozen/orders.parquet").unlink()
+    assert run("verify", "orders") == (0, "orders: match. 3 rows.\n", "")
+    save(with_column("amount", [1.004, VALUE, 3.0]))
+    code, out, err = run("verify", "orders")
+    assert (code, err) == (1, "")
+    assert out.startswith(
+        "orders: drift. 3 rows, as in the baseline.\n"
+        "  changed: amount\n"
+        '  note: the tolerances were not applied. No frozen copy for snapshot "orders": '
+    )
+
+
+def test_a_key_alone_is_no_matter_of_verify(run: Any) -> None:
+    declare(f'{PARQUET}key = ["id"]\n')
+    save(BEFORE)
+    assert run("freeze", "orders")[0] == 0
+    save(with_column("amount", [1.004, VALUE, 3.0]))
+    drift = "orders: drift. 3 rows, as in the baseline.\n  changed: amount\n"
+    assert run("verify", "orders") == (1, drift, "")
+
+
+def test_tolerances_without_a_copy_are_warned_of(run: Any) -> None:
+    save(BEFORE)
+    bare = PARQUET.replace("frozen_copy = true\n", "")
+    declare(f"{bare}{TOLERANT}")
+    for command in ("freeze", "accept"):
+        code, out, err = run(command, "orders")
+        assert (code, err) == (0, "")
+        (warning,) = [line for line in out.splitlines() if line.startswith("  warning: ")]
+        assert "frozen_copy = true" in warning
+        assert warning.endswith("run: icecrown accept orders")
+    # Nothing moved, so there is nothing to commit, and the warning is the last line.
+    code, out, _ = run("accept", "orders")
+    first, _, last = out.splitlines()
+    assert first.endswith(" The baseline is the same as before.")
+    assert last.startswith("  warning: ")
+    save(with_column("amount", [1.0, VALUE, 9.0]))
+    code, out, _ = run("accept", "orders")
+    assert (code, out.splitlines()[-2:]) == (0, [last, COMMIT.rstrip("\n")])
+    assert run("accept", "orders", "--quiet") == (0, "", "")
+    for text in (f"{PARQUET}{TOLERANT}", bare, f'{bare}key = ["id"]\n'):
+        declare(text)
+        code, out, _ = run("accept", "orders")
+        assert (code, "warning" in out) == (0, False)
 
 
 @pytest.mark.usefixtures("color")

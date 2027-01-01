@@ -37,6 +37,9 @@ sql = ["sqlalchemy>=2.0"]
 [project.scripts]
 icecrown = "icecrown.__main__:main"
 
+[project.entry-points.pytest11]
+icecrown = "icecrown.pytest_plugin"
+
 [project.urls]
 Homepage = "https://github.com/Deluha/icecrown"
 Source = "https://github.com/Deluha/icecrown"
@@ -49,6 +52,7 @@ test = [
     "hypothesis>=6.150",
     "coverage[toml]>=7.10",
     "pytest-socket>=0.7",
+    "pytest-xdist>=3.8",
 ]
 lint = [
     "ruff>=0.17",

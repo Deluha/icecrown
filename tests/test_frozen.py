@@ -375,7 +375,7 @@ def refused(store: Path, captured: Capture) -> str:
         read_copy(store, captured.soul)
     message = str(caught.value)
     assert str(frozen_path(store, "orders")) in message
-    assert "reeze the snapshot again with a copy" in message
+    assert "Restore it. Accepting with a copy makes the current data" in message
     return message
 
 
@@ -424,7 +424,7 @@ def test_a_damaged_time_zone_is_refused(store: Path) -> None:
     data, count = re.subn(rb"/////[A-Za-z0-9+/]+=*", damaged, path.read_bytes())
     assert count == 1
     path.write_bytes(data)
-    assert "cannot be captured" in refused(store, captured)
+    assert UNFIT in refused(store, captured)
 
 
 def replaced(name: str, values: object) -> Callable[[pa.Table], pa.Table]:
@@ -438,10 +438,10 @@ def rehashed(change: Callable[[pa.ChunkedArray], object]) -> Callable[[pa.Table]
     return with_changed_hashes
 
 
-COLUMNS = "its columns are not those of the baseline"
-CONTENT = "its values have another content fingerprint"
-HASHES = "its row hashes are not those of its rows"
-UNFIT = "its values cannot be captured with the options of the baseline"
+COLUMNS = "it has other columns"
+CONTENT = "it has other values"
+HASHES = "its row hashes are wrong"
+UNFIT = "it does not fit the schema"
 
 
 @pytest.mark.parametrize(

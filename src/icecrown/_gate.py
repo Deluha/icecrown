@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
-import pyarrow as pa
-
-from icecrown._errors import OptionError
+from icecrown._errors import FrozenCopyError, OptionError
 from icecrown._findings import Finding, FindingKind, Severity, render, sentence
-from icecrown._frozen import delete_copy, write_copy
+from icecrown._frozen import delete_copy, read_copy, write_copy
 from icecrown._messages import counted
+from icecrown._options import declared_types, given_options
+from icecrown._row_diff import (
+    UnmatchableKeyError,
+    compare_rows,
+    key_names,
+    refuse_unusable,
+    row_counts,
+    row_details,
+)
 from icecrown._schema_diff import by_name, comparable_columns, compare_schemas
-from icecrown._soul import CaptureOptions, Column, Soul, capture, require_bool
+from icecrown._soul import CaptureOptions, Soul, capture, require_bool
 from icecrown._sources import Request, read_table
 from icecrown._store import (
     baseline_path,
@@ -22,16 +30,26 @@ from icecrown._store import (
     refuse_existing,
     write_baseline,
 )
-from icecrown._types import LogicalType, logical_type
+from icecrown._types import logical_type
+from icecrown._value_diff import declared_tolerances
 
 if TYPE_CHECKING:
     import os
-    from collections.abc import Collection, Iterable, Mapping
+    from collections.abc import Collection, Iterable, Mapping, Sequence
 
     import pandas as pd
+    import pyarrow as pa
+
+    from icecrown._row_diff import TableDiff
+    from icecrown._soul import Capture
+    from icecrown._value_diff import Tolerance
 
 # What a schema diff reports and no fingerprint covers.
 _UNCOVERED = {FindingKind.STORAGE, FindingKind.NULLS}
+# What `describe_change` says of a content that differs where no column tells.
+_UNATTRIBUTED = (
+    "without column fingerprints in both baselines, whether and which columns changed is unknown"
+)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -43,23 +61,29 @@ class VerifyResult:
     tuples of names.
 
     Attributes:
-        matches: Whether the fingerprints are equal and every column fits its declared type.
+        matches: Whether every column fits its declared type and the fingerprints are equal, or only
+            that of the content differs and no row does beyond the tolerances.
         baseline: The soul that was frozen.
         actual: The soul of the table that was verified.
         findings: Each difference, and what else there is to know, also when the table matches.
+        diff: The comparison with the rows of the frozen copy. None when `verify` was given no
+            tolerances, when the fingerprints are equal, or when there was no copy or key to
+            compare the rows with.
     """
 
     matches: bool
     baseline: Soul
     actual: Soul
     findings: tuple[Finding, ...]
+    diff: TableDiff | None = None
 
     @property
     def changed_columns(self) -> tuple[str, ...]:
         """The columns whose values changed.
 
-        A column fingerprint covers the number of rows, so this is every column that both have when
-        rows were added or removed.
+        When the rows were compared, these are the columns with a value that moved beyond its
+        tolerance. Otherwise the column fingerprints tell. They cover the number of rows, so this is
+        then every column that both have when rows were added or removed.
         """
         return self._columns(FindingKind.CHANGED)
 
@@ -103,6 +127,8 @@ class VerifyResult:
     def __str__(self) -> str:
         """Return the report: one line for the outcome, then one for each kind of difference.
 
+        When the rows were compared, the lines about rows and values are those of a `TableDiff`.
+
         Each kind names at most ten columns, and at most ten notes follow, with a count of the
         rest. A name or a note of more than 300 characters loses its middle. The attributes hold
         everything. An unprintable character, such as a line break in a column name, is escaped.
@@ -114,7 +140,16 @@ class VerifyResult:
         else:
             compared = "as in the baseline" if count == frozen else f"{frozen} in the baseline"
             headline = f"{self.baseline.name}: drift. {rows}, {compared}."
-        return render(headline, self.findings)
+        if self.diff is None:
+            return render(headline, self.findings)
+        differ, sizes = row_counts(self.diff)
+        if differ:
+            headline = f"{self.baseline.name}: drift. {differ}. {sizes}."
+        findings = self.findings
+        if self.diff.columns:
+            # The lines of the diff name these columns, and say more of them.
+            findings = tuple(one for one in findings if one.kind is not FindingKind.CHANGED)
+        return render(headline, findings, row_details(self.diff))
 
 
 def freeze(  # noqa: PLR0913  # the capture options, by keyword
@@ -173,7 +208,7 @@ def freeze(  # noqa: PLR0913  # the capture options, by keyword
     folder = Path(directory)
     refuse_existing(folder, name)
     options = CaptureOptions(
-        schema=None if schema is None else _declared_types(schema),
+        schema=None if schema is None else declared_types(schema),
         rounding={} if rounding is None else rounding,
         row_order=row_order,
         column_order=column_order,
@@ -243,28 +278,74 @@ def accept(  # noqa: PLR0913  # the capture options, by keyword
         FrozenCopyError: If a frozen copy is kept or asked for and cannot hold a column.
     """
     folder = Path(directory)
-    baseline = read_baseline(folder, name)
-    given = given_options(
-        schema,
-        rounding=rounding,
-        row_order=row_order,
-        column_order=column_order,
-        nan_is_null=nan_is_null,
-        index=index,
+    baseline = read_baseline(folder, name)  # first, as a missing one matters more than an option
+    return record(
+        table,
+        name,
+        given_options(
+            schema,
+            rounding=rounding,
+            row_order=row_order,
+            column_order=column_order,
+            nan_is_null=nan_is_null,
+            index=index,
+        ),
+        earlier=baseline,
+        column_fingerprints=column_fingerprints,
+        frozen_copy=frozen_copy,
+        url_env=url_env,
+        folder=folder,
     )
+
+
+def record(  # noqa: PLR0913  # what `accept` and the pytest plugin share, by keyword
+    table: pa.Table | pd.DataFrame | str | os.PathLike[str],
+    name: str,
+    given: Mapping[str, object],
+    *,
+    earlier: Soul | None,
+    key: str | Sequence[str] | None = None,
+    tolerances: Mapping[str, Tolerance] | None = None,
+    column_fingerprints: bool | None,
+    frozen_copy: bool | None,
+    url_env: str | None,
+    folder: Path,
+) -> Soul:
+    """Record a table in place of an earlier baseline, as `accept`, or as the first, as `freeze`.
+
+    Args:
+        table: The table, or a reference to it.
+        name: The name of the snapshot.
+        given: The capture options that the caller gave, as `given_options` returns them.
+        earlier: The baseline to replace, whose options are kept, or None if there is none.
+        key: The key that `verify` will be given. It is checked as there, and not recorded.
+        tolerances: The tolerances that `verify` will be given, likewise.
+        column_fingerprints: As for `accept`.
+        frozen_copy: As for `accept`.
+        url_env: As for `accept`.
+        folder: The store folder.
+
+    Raises:
+        IcecrownError: As `accept` does, and an `OptionError` for a key or tolerances that `verify`
+            would refuse.
+    """
+    names, limits = _key_and_tolerances(key, tolerances)
+    options = CaptureOptions() if earlier is None else earlier.options
     if column_fingerprints is None:
-        column_fingerprints = has_column_fingerprints(baseline)
+        column_fingerprints = earlier is None or has_column_fingerprints(earlier)
     if frozen_copy is None:
-        frozen_copy = frozen_path(folder, name).exists()
+        frozen_copy = earlier is not None and frozen_path(folder, name).exists()
     return _record(
         table,
         name,
-        replace(baseline.options, **given),  # type: ignore[arg-type]  # checked when it runs
+        replace(options, **given),  # type: ignore[arg-type]  # checked when it runs
         column_fingerprints=column_fingerprints,
         frozen_copy=frozen_copy,
         url_env=url_env,
         folder=folder,
         given=given.keys(),
+        key=names,
+        tolerances=limits,
     )
 
 
@@ -278,10 +359,13 @@ def _record(  # noqa: PLR0913  # what `freeze` and `accept` share, by keyword
     url_env: str | None,
     folder: Path,
     given: Collection[str] = ("schema", "rounding"),
+    key: tuple[str, ...] = (),
+    tolerances: Mapping[str, Tolerance] = MappingProxyType({}),
 ) -> Soul:
     """Capture a table and write its baseline, and its copy if asked, in place of any there.
 
-    `given` names the options that come from the caller and not from the replaced baseline.
+    `given` names the options that come from the caller and not from the replaced baseline. The key
+    and the tolerances are only checked.
     """
     require_bool("column_fingerprints", column_fingerprints)
     require_bool("frozen_copy", frozen_copy)
@@ -296,9 +380,7 @@ def _record(  # noqa: PLR0913  # what `freeze` and `accept` share, by keyword
         column_fingerprints=column_fingerprints,
         keep_row_hashes=frozen_copy,
     )
-    for column in captured.soul.columns:
-        if column.name in options.rounding and column.type != LogicalType.FLOAT.value:
-            raise not_a_float(column)
+    refuse_unusable(options, key, tolerances, (captured.soul, captured.soul), ())
     # Without an earlier baseline, a copy that was left goes first, so that a `freeze` that cannot
     # delete it writes no baseline and can be run again. The price is that the copy is gone when the
     # baseline then cannot be written.
@@ -321,6 +403,8 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
     table: pa.Table | pd.DataFrame | str | os.PathLike[str],
     name: str,
     *,
+    key: str | Sequence[str] | None = None,
+    tolerances: Mapping[str, Tolerance] | None = None,
     schema: pa.Schema | None = None,
     rounding: Mapping[str, int] | None = None,
     row_order: bool | None = None,
@@ -335,9 +419,17 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
     The table is captured with the options that were recorded by `freeze`. An option given here has
     to be the recorded one, so that a call which spells its options out cannot disagree unnoticed.
 
+    With tolerances, a table with another content is compared with the rows of the frozen copy, and
+    still matches when its values moved only within them. Where that is not possible, such as
+    without a copy, it is drift, and a finding gives the reason.
+
     Args:
         table: The table to verify, or a reference to it, as for `freeze`.
         name: The name of the snapshot.
+        key: The name of the column, or the names of the columns, whose values together identify a
+            row, as for `diff`. Only with tolerances.
+        tolerances: How far the values of a column may move, by the name of the column, as for
+            `diff`. Only with a key. A baseline records neither.
         schema: As for `freeze`; None for the recorded one, as for each option below.
         rounding: As for `freeze`.
         row_order: As for `freeze`.
@@ -354,15 +446,19 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
         SnapshotNameError: If the name is not one that the store format allows.
         BaselineNotFoundError: If the snapshot has no baseline.
         BaselineFormatError: If the baseline file cannot be read.
-        OptionError: If an option is invalid or differs from the recorded one, or if nothing says
-            whether the index of a DataFrame is data.
+        OptionError: If an option is invalid or differs from the recorded one; if one of key and
+            tolerances is given without the other; if one of them names a column that neither the
+            table nor the baseline has; if a tolerance is for a key column or for a type that cannot
+            have it; or if nothing says whether the index of a DataFrame is data.
         ConfigError: If the reference is malformed or names no known source, or if a database needs
             an extra or an environment variable that is missing.
         SourceError: If the source that the reference names cannot be read.
         DeclaredSchemaError: If a declared type is unsupported.
         UnsupportedDataError: If the table holds something that cannot be fingerprinted.
     """
-    baseline = read_baseline(Path(directory), name)
+    names, limits = _key_and_tolerances(key, tolerances)
+    folder = Path(directory)
+    baseline = read_baseline(folder, name)
     options = _agreed_options(
         baseline.options,
         given_options(
@@ -381,25 +477,16 @@ def verify(  # noqa: PLR0913  # the capture options, by keyword
         name,
         options,
         column_fingerprints=has_column_fingerprints(baseline),
+        keep_row_hashes=bool(limits),
         keep_unfit=True,
     )
-    return _compare(baseline, captured.soul, captured.unfit, arrived.schema)
-
-
-def given_options(schema: pa.Schema | None, **others: object) -> dict[str, object]:
-    """Return the capture options that a caller gave, without those left at None."""
-    types = None if schema is None else _declared_types(schema)
-    arguments = {"schema": types, **others}
-    return {option: value for option, value in arguments.items() if value is not None}
-
-
-def not_a_float(column: Column) -> OptionError:
-    """Return the error of a call that rounds a column which is not hashed as a float."""
-    return OptionError(
-        f'The option rounding names the column "{column.name}", which is hashed as '
-        f"{column.type}, and only a float can be rounded. Give the option "
-        "without that column, or declare the column as a float in the schema."
-    )
+    found, unapplied = None, None
+    if limits:
+        # Also on a day without drift, so that a mistake does not wait for the day with it.
+        refuse_unusable(options, names, limits, (baseline, captured.soul), captured.unfit)
+        if baseline.content_fingerprint != captured.soul.content_fingerprint:
+            found, unapplied = _compare_with_copy(folder, baseline, captured, names, limits)
+    return _compare(baseline, captured, arrived.schema, found, unapplied)
 
 
 def has_column_fingerprints(baseline: Soul) -> bool:
@@ -408,22 +495,66 @@ def has_column_fingerprints(baseline: Soul) -> bool:
     return not baseline.columns or any(column.fingerprint for column in baseline.columns)
 
 
-def _declared_types(schema: pa.Schema) -> dict[str, pa.DataType]:
-    if not isinstance(schema, pa.Schema):
+def differing_options(one: CaptureOptions, other: CaptureOptions) -> list[str]:
+    """Return the names of the capture options that are not the same."""
+    names = (option.name for option in fields(CaptureOptions))
+    return [name for name in names if getattr(one, name) != getattr(other, name)]
+
+
+def describe_change(before: Soul, after: Soul, headline: str) -> str:
+    """Return a report of what moved from one baseline of a snapshot to the next.
+
+    It holds no cell value and no hash, and is bounded as the text of a `VerifyResult` is.
+
+    Args:
+        before: The baseline that was replaced.
+        after: The one in its place.
+        headline: The start of the first line.
+    """
+    if before == after:
+        return render(f"{headline} The baseline is the same as before.", ())
+    options = differing_options(before.options, after.options)
+    findings = _schema_changes(before, after, {})
+    uncompared = ""
+    if options:
+        # The same data has other fingerprints under other options.
+        uncompared = "; the values were not compared"
+    else:
+        findings += [
+            # Its own sentence speaks of one baseline, and here there are two.
+            replace(one, detail=_UNATTRIBUTED) if one.kind is FindingKind.UNATTRIBUTED else one
+            for one in _content_findings(before, after, {})
+        ]
+    if "nan_is_null" in options:
+        # A NaN that only now counts as a null, or no longer does, is no change of the data.
+        findings = [one for one in findings if one.kind is not FindingKind.NULLS]
+    # Without columns, a baseline does not say.
+    recorded = {has_column_fingerprints(soul) for soul in (before, after) if soul.columns}
+    if len(recorded) > 1:
+        options.append("column_fingerprints")
+    if options:
+        detail = f"changed options: {', '.join(options)}{uncompared}"
+        # Breaking, so that no number of notes about columns pushes it out of the report.
+        breaking = Severity.BREAKING
+        findings.append(Finding(kind=FindingKind.UNCOMPARED, severity=breaking, detail=detail))
+    earlier = f"The earlier baseline had {counted(before.row_count, 'row')}."
+    return render(f"{headline} {earlier}", findings)
+
+
+def _key_and_tolerances(
+    key: object, tolerances: object
+) -> tuple[tuple[str, ...], dict[str, Tolerance]]:
+    """Return the names of the key columns and the tolerances, after a check that both are given."""
+    names = key_names(key)
+    limits = declared_tolerances(tolerances, names)
+    if names and not limits:
         msg = (
-            f"The option schema is a {type(schema).__name__}, which is not an Arrow schema. Give a "
-            'pyarrow.Schema, such as pyarrow.schema({"id": pyarrow.int64()}).'
+            "The option key is given without tolerances, and verify compares rows only to apply "
+            "them. Give the option tolerances as well, or leave the key out and compare the rows "
+            "with diff."
         )
         raise OptionError(msg)
-    declared = dict(zip(schema.names, schema.types, strict=True))
-    if len(declared) < len(schema.names):
-        twice = next(name for name in schema.names if schema.names.count(name) > 1)
-        msg = (
-            f'The option schema names the column "{twice}" more than once, and a column has one '
-            "type. Declare it once."
-        )
-        raise OptionError(msg)
-    return declared
+    return names, limits
 
 
 def _refuse_absent(option: str, names: Iterable[str], table: pa.Table, *, recorded: bool) -> None:
@@ -456,31 +587,84 @@ def _agreed_options(recorded: CaptureOptions, given: Mapping[str, object]) -> Ca
     return options
 
 
+def _compare_with_copy(
+    folder: Path,
+    baseline: Soul,
+    captured: Capture,
+    key: tuple[str, ...],
+    tolerances: Mapping[str, Tolerance],
+) -> tuple[TableDiff | None, str | None]:
+    """Return what the rows of the frozen copy say, and why the tolerances were not applied if so.
+
+    The data differs from the baseline already, so a copy or a key that cannot be used is part of
+    the result and not an exception.
+    """
+    unapplied = "the tolerances were not applied"
+    try:
+        # With the soul of the baseline, because the copy can store a column as another type.
+        before = replace(read_copy(folder, baseline), soul=baseline)
+        found = compare_rows(before, captured, key, tolerances)
+    except (FrozenCopyError, UnmatchableKeyError) as err:
+        return None, f"{unapplied}. {err}"
+    for finding in found.findings:
+        if finding.kind is FindingKind.UNCOMPARED:
+            return found, (
+                f"{unapplied}: {sentence(finding)}. Restore these columns, or choose another key."
+            )
+    return found, None
+
+
 def _compare(
-    baseline: Soul, actual: Soul, unfit: Mapping[str, str], arrived: pa.Schema
+    baseline: Soul,
+    captured: Capture,
+    arrived: pa.Schema,
+    found: TableDiff | None,
+    unapplied: str | None,
 ) -> VerifyResult:
-    # The fingerprints decide, and the findings only explain.
+    """Return the result: the fingerprints decide, or the rows where the tolerances were applied."""
+    actual, unfit = captured.soul, captured.unfit
     same_schema = baseline.schema_fingerprint == actual.schema_fingerprint
     same_content = baseline.content_fingerprint == actual.content_fingerprint
     silent = _UNCOVERED if actual.options.column_order else {*_UNCOVERED, FindingKind.REORDERED}
-    schema = [
+    schema = [one for one in _schema_changes(baseline, actual, unfit) if one.kind not in silent]
+    if found is not None and unapplied is None:
+        content = _row_findings(found)
+    else:
+        content = _content_findings(baseline, actual, unfit)
+    missed = []
+    if unapplied is not None:
+        kind = FindingKind.TOLERANCES_UNAPPLIED
+        missed.append(Finding(kind=kind, severity=Severity.BREAKING, detail=unapplied))
+    return VerifyResult(
+        # A diff only warns of some changes of the schema, so its word on the rows is not enough.
+        matches=same_schema and not unfit and (same_content or bool(found)),
+        baseline=baseline,
+        actual=actual,
+        # The tolerances first, so that no number of other notes pushes them out of the report.
+        findings=(*missed, *_converted(actual, arrived), *schema, *content),
+        diff=found,
+    )
+
+
+def _schema_changes(before: Soul, after: Soul, unfit: Mapping[str, str]) -> list[Finding]:
+    """Return what a schema diff finds, with each of its warnings as breaking."""
+    return [
         # The gate asks for equality, so what a schema diff only warns of is breaking here.
         replace(finding, severity=Severity.BREAKING)
         if finding.severity is Severity.WARNING
         else finding
-        for finding in compare_schemas(baseline, actual, unfit)
-        if finding.kind not in silent
+        for finding in compare_schemas(before, after, unfit)
     ]
-    return VerifyResult(
-        matches=same_schema and same_content and not unfit,
-        baseline=baseline,
-        actual=actual,
-        findings=(
-            *_converted(actual, arrived),
-            *schema,
-            *_content_findings(baseline, actual, unfit),
-        ),
-    )
+
+
+def _row_findings(found: TableDiff) -> list[Finding]:
+    """Return what a comparison of rows says of the content, without what it says of the schema."""
+    breaking = Severity.BREAKING
+    changed = [
+        Finding(kind=FindingKind.CHANGED, severity=breaking, column=change.column)
+        for change in found.columns
+    ]
+    return [*changed, *(one for one in found.findings if one.kind is FindingKind.ROWS_REORDERED)]
 
 
 def _converted(actual: Soul, arrived: pa.Schema) -> list[Finding]:
@@ -505,15 +689,18 @@ def _content_findings(baseline: Soul, actual: Soul, unfit: Mapping[str, str]) ->
     """Return the columns whose values changed, or what else explains another content."""
     breaking = Severity.BREAKING
     now = by_name(actual)
-    comparable = comparable_columns(baseline, actual, unfit)
+    fingerprints = {
+        column.name: {column.fingerprint, now[column.name].fingerprint}
+        for column in comparable_columns(baseline, actual, unfit)
+    }
     findings = [
-        Finding(kind=FindingKind.CHANGED, severity=breaking, column=column.name)
-        for column in comparable
-        if column.fingerprint not in {None, now[column.name].fingerprint}
+        Finding(kind=FindingKind.CHANGED, severity=breaking, column=name)
+        for name, both in fingerprints.items()
+        if len(both) > 1 and None not in both
     ]
     if baseline.content_fingerprint == actual.content_fingerprint:
         return findings
-    if any(column.fingerprint is None for column in comparable):
+    if any(None in both for both in fingerprints.values()):
         findings.append(Finding(kind=FindingKind.UNATTRIBUTED, severity=breaking))
     # An unfit column is left out: its values may have moved, and that is no matter of pairing.
     elif (
