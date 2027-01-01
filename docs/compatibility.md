@@ -18,9 +18,7 @@ announced.
 - The store format: the `.icecrown/` layout and the baseline-file format
   ([reference](reference/store-format.md)).
 - The fingerprint specification ([reference](reference/fingerprint-spec.md)).
-- The JSON report schema.
-
-The JSON report does not exist yet; it is public from the release that ships it.
+- The form of the JSON report ([reference](reference/json-report.md)).
 
 Everything else is private and may change in any release: every module or name that starts with an
 underscore, the wording and layout of console output and Markdown reports, and the banner.

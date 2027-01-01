@@ -11,9 +11,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Iterable, Sequence
 
-_MOST_ITEMS = 10
+MOST_ITEMS = 10
 _LONGEST_ITEM = 300  # more than a note about a column with a name of a usual length
 # A path keeps one slash of a URL, or has a backslash on Windows, where a drive is one letter. A
 # password can hold a space, so all up to the last "@" goes too. The start is that of a word,
@@ -27,7 +27,7 @@ def say(*lines: str) -> None:
     Raises:
         OSError: If the output cannot be written, apart from a closed pipe.
     """
-    _write_output("".join(f"{printable(line)}\n" for line in lines))
+    _write_output(as_text(lines))
 
 
 def fail(message: str) -> None:
@@ -53,6 +53,11 @@ def banner(version: str) -> None:
         say(f"Project Icecrown {version} - Gunship Battle")
 
 
+def as_text(lines: Iterable[str]) -> str:
+    """Return lines as one text, each ended and with its unprintable characters escaped."""
+    return "".join(f"{printable(line)}\n" for line in lines)
+
+
 def printable(line: str) -> str:
     """Return a line with its unprintable characters escaped, line breaks included."""
     return "".join(
@@ -71,19 +76,23 @@ def counted(count: int, noun: str) -> str:
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
-def bounded(items: Sequence[str]) -> list[str]:
-    """Return the first items, each of a bounded length, and how many there are beyond them."""
-    beyond = len(items) - _MOST_ITEMS
-    first = [_shortened(item) for item in items[:_MOST_ITEMS]]
-    return [*first, *([f"and {beyond} more"] if beyond > 0 else [])]
-
-
-def _shortened(item: str) -> str:
+def shortened(item: str) -> str:
+    """Return a text without its middle if it has more than 300 characters."""
     if len(item) <= _LONGEST_ITEM:
         return item
     # From the middle, because what a note says of a column follows the name.
     half = (_LONGEST_ITEM - len("[...]")) // 2
     return f"{item[:half]}[...]{item[-half:]}"
+
+
+def bounded(items: Sequence[str], form: Callable[[str], str] = shortened) -> list[str]:
+    """Return the first items, each in a form of a bounded length, and a count of the rest."""
+    return [*map(form, items[:MOST_ITEMS]), *beyond(len(items))]
+
+
+def beyond(count: int) -> list[str]:
+    """Return the last item of a list of so many, which counts those that it does not name."""
+    return [f"and {count - MOST_ITEMS} more"] if count > MOST_ITEMS else []
 
 
 def _write_output(text: str) -> None:

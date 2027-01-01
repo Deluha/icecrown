@@ -17,11 +17,11 @@ import pyarrow.compute as pc
 
 from icecrown._canon import encode, settle
 from icecrown._errors import OptionError
-from icecrown._messages import bounded, counted
+from icecrown._messages import MOST_ITEMS, beyond, counted, shortened
 from icecrown._types import LogicalType, logical_type, nan_to_null
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Sequence
+    from collections.abc import Callable, Collection, Sequence
 
     from icecrown._soul import CaptureOptions, Column
 
@@ -116,19 +116,41 @@ class ColumnChange:
     moves: tuple[Move, ...] = field(repr=False)
 
 
-def describe(changes: Sequence[ColumnChange]) -> list[str]:
-    """Return a line for each of the ten columns that changed most, and a count of the rest."""
-    most = sorted(changes, key=lambda change: -change.count)
-    return [f"  {line}" for line in bounded([_line(change) for change in most])]
+def describe(
+    changes: Sequence[ColumnChange], under: Callable[[ColumnChange], Sequence[str]] | None = None
+) -> list[str]:
+    """Return a line for each of the ten columns that changed most, and a count of the rest.
+
+    Args:
+        changes: What changed in each column.
+        under: Returns the lines that follow that of a column, or None for none.
+    """
+    lines = []
+    for change in most_changed(changes):
+        size = largest_move(change)
+        moved = f", largest move {size}" if size else ""
+        line = f"changed {change.column}: {counted(change.count, 'row')}{moved}"
+        lines += [f"  {shortened(line)}", *(under(change) if under else ())]
+    return [*lines, *(f"  {line}" for line in beyond(len(changes)))]
 
 
-def _line(change: ColumnChange) -> str:
-    line = f"changed {change.column}: {counted(change.count, 'row')}"
-    largest = change.moves[0]
-    if largest.size is None:
-        return line
-    unit = " s" if pa.types.is_timestamp(largest.before.type) else ""
-    return f"{line}, largest move {largest.size:.6g}{unit}"
+def most_changed(changes: Sequence[ColumnChange]) -> list[ColumnChange]:
+    """Return the ten columns that changed most, the first of them first."""
+    return sorted(changes, key=lambda change: -change.count)[:MOST_ITEMS]
+
+
+def largest_move(change: ColumnChange) -> str:
+    """Return the size of the largest move in words, empty when it has none."""
+    size = change.moves[0].size
+    if size is None:
+        return ""
+    unit = unit_of(change)
+    return f"{size:.6g} {unit}" if unit else f"{size:.6g}"
+
+
+def unit_of(change: ColumnChange) -> str | None:
+    """Return the unit of the sizes of the moves, or None if they have that of the column."""
+    return "s" if pa.types.is_timestamp(change.moves[0].before.type) else None
 
 
 def compare_column(

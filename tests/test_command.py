@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import sqlite3
@@ -732,9 +733,10 @@ def test_tolerances_without_a_copy_are_warned_of(run: Any) -> None:
 
 
 @pytest.mark.usefixtures("color")
-def test_no_output_holds_a_key_or_a_value(run: Any) -> None:
-    keyed = f'{PARQUET}key = ["id"]\n'
-    declare(keyed)
+@pytest.mark.parametrize("form", [None, *_command.FORMS])
+def test_no_output_holds_a_key_or_a_value(run: Any, form: str | None) -> None:
+    chosen = ("--format", form) if form else ()
+    declare(f"{PARQUET}{TOLERANT}")
     save(BEFORE)
     save(BEFORE, "before.parquet")
     assert run("freeze", "orders")[0] == 0
@@ -747,13 +749,14 @@ def test_no_output_holds_a_key_or_a_value(run: Any) -> None:
         with_column("amount", ["x", str(VALUE), "y"]),
     ):
         save(after)
-        texts += run("diff", "orders")[1:]
-        texts += run("diff", "before.parquet", "orders.parquet", "--key", "id")[1:]
-        texts += run("diff", "before.parquet", "orders.parquet")[1:]
+        texts += run("verify", "orders", *chosen)[1:]
+        texts += run("diff", "orders", *chosen)[1:]
+        texts += run("diff", "before.parquet", "orders.parquet", "--key", "id", *chosen)[1:]
+        texts += run("diff", "before.parquet", "orders.parquet", *chosen)[1:]
     # A tolerance on a text column, and a declared type that the values do not fit.
     flags = ("--key", "id", "--absolute-tolerance", "amount=1")
     save(after, "before.parquet")
-    texts += run("diff", "before.parquet", "orders.parquet", *flags)[1:]
+    texts += run("diff", "before.parquet", "orders.parquet", *flags, *chosen)[1:]
     text = "".join(texts)
     for part in ("different", "is not unique", "is null", "retyped", "can have a tolerance"):
         assert part in text
@@ -798,6 +801,176 @@ def test_a_control_character_in_a_reference_is_escaped(run: Any) -> None:
         assert "\x1b" not in err
 
 
+# --- The form of the report, and its file -------------------------------------------------------
+
+REFERENCES = ("diff", "before.parquet", "orders.parquet", "--key", "id")
+
+
+@pytest.fixture
+def drifted(run: Any) -> None:
+    """Freeze a snapshot, then change a value, drop a row and add a column."""
+    declare(f"{PARQUET}{TOLERANT}")
+    save(BEFORE)
+    save(BEFORE, "before.parquet")
+    assert run("freeze", "orders")[0] == 0
+    after = with_column("amount", [1.0, VALUE + 4.5, 3.0])
+    save(after.append_column("channel", pa.array(["x", "y", "z"])).slice(0, 2))
+
+
+@pytest.mark.usefixtures("color", "drifted")
+@pytest.mark.parametrize(
+    ("command", "code", "first", "heading", "result"),
+    [
+        (
+            ("verify", "orders"),
+            1,
+            "orders: drift. 1 row removed, 1 row changed. 3 rows before, 2 rows after.",
+            "`orders` verify: drift",
+            ("verify", "orders", "drift"),
+        ),
+        (
+            ("diff", "orders"),
+            1,
+            "diff: different. 1 row removed, 1 row changed. 3 rows before, 2 rows after.",
+            "`orders` diff: different",
+            ("diff", "orders", "different"),
+        ),
+        (
+            REFERENCES,
+            1,
+            "diff: different. 1 row removed, 1 row changed. 3 rows before, 2 rows after.",
+            "diff: different",
+            ("diff", None, "different"),
+        ),
+        (
+            ("diff", "--schema", "orders"),
+            0,
+            "schema: compatible. 1 warning.",
+            "`orders` schema: compatible",
+            ("schema", "orders", "compatible"),
+        ),
+    ],
+    ids=["verify", "snapshot", "references", "schema"],
+)
+def test_each_form_on_the_output_and_in_a_file(
+    run: Any,
+    command: tuple[str, ...],
+    code: int,
+    first: str,
+    heading: str,
+    result: tuple[str | None, ...],
+) -> None:
+    console = run(*command)
+    texts = {form: run(*command, "--format", form)[1] for form in _command.FORMS}
+    assert console == (code, texts["console"], "")
+    assert texts["console"].startswith(f"{first}\n")
+    assert texts["markdown"].startswith(f"### {heading}\n\n")
+    (found,) = json.loads(texts["json"])["results"]
+    assert (found["check"], found["snapshot"], found["outcome"]) == result
+    assert found["passed"] is (code == 0)
+    for form, text in texts.items():
+        given = (*command, "--format", form, "--output", "report.txt")
+        write("an older and longer report\n" * 500, "report.txt")
+        assert run(*given) == console
+        assert Path("report.txt").read_bytes() == text.encode()
+        Path("report.txt").unlink()
+        assert run(*given, "--quiet") == (code, "", "")
+        assert Path("report.txt").read_bytes() == text.encode()
+
+
+@pytest.mark.usefixtures("drifted")
+@pytest.mark.parametrize("form", _command.FORMS)
+@pytest.mark.parametrize("command", [("verify", "orders"), ("diff", "orders"), REFERENCES])
+def test_keys_and_values_on_request(run: Any, command: tuple[str, ...], form: str) -> None:
+    given = (*command, "--show-values", "--format", form)
+    texts = [run(*given)[1], run(*given, "--output", "report.txt")[1]]
+    texts.append(Path("report.txt").read_text("utf-8"))
+    for text in texts:
+        assert KEY in text
+        assert str(VALUE) in text
+    assert texts[2] == texts[0]
+
+
+def test_values_are_refused_beside_a_schema(run: Any) -> None:
+    code, out, err = run("diff", "--schema", "orders", "--show-values")
+    assert (code, out) == (2, "")
+    assert "error: --show-values: not with --schema" in err
+
+
+def test_a_strict_warning_is_no_pass_in_json(run: Any) -> None:
+    write("id,amount,channel\n1,2.5,web\n", "after.csv")
+    given = ("diff", "orders.csv", "after.csv", "--schema", "--format", "json")
+    for flags, passed in (((), True), (("--strict",), False)):
+        code, out, _ = run(*given, *flags)
+        report = json.loads(out)
+        assert (code == 0, report["passed"], report["results"][0]["passed"]) == (passed,) * 3
+
+
+def test_the_file_is_utf_8_and_as_safe_as_the_output(run: Any) -> None:
+    save(pa.table({"größe\x1b[2K\n数量": [1]}))
+    save(pa.table({"id": [1]}), "before.parquet")
+    for form in _command.FORMS:
+        given = ("diff", "--schema", "before.parquet", "orders.parquet", "--format", form)
+        _, out, _ = run(*given)
+        run(*given, "--output", "report.txt")
+        data = Path("report.txt").read_bytes()
+        assert data == out.encode()
+        assert data.endswith(b"\n")
+        assert b"\r" not in data
+        assert b"\x1b" not in data
+        assert ("größe".encode() in data) is (form != "json")  # which is ASCII
+
+
+def test_the_file_starts_at_the_working_directory(
+    run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert run("freeze", "orders")[0] == 0
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    config = str(Path("..") / "icecrown.toml")
+    assert run("verify", "orders", "--config", config, "--output", "report.txt")[0] == 0
+    assert (elsewhere / "report.txt").read_text("utf-8") == "orders: match. 2 rows.\n"
+
+
+def test_an_error_leaves_the_file_as_it_is(run: Any) -> None:
+    report = Path("report.txt")
+    given = ("verify", "orders", "--output", str(report))
+    assert run(*given)[0] == 3
+    assert not report.exists()
+    assert run("freeze", "orders")[0] == 0
+    write("old\n", str(report))
+    Path("orders.csv").unlink()
+    assert run(*given)[0] == 4
+    declare("not TOML")
+    assert run(*given)[0] == 2
+    assert report.read_text("utf-8") == "old\n"
+
+
+@pytest.mark.parametrize("path", [str(Path("missing") / "report.md"), ".", URL])
+def test_a_file_that_cannot_be_written(run: Any, path: str) -> None:
+    assert run("freeze", "orders")[0] == 0
+    write("id\n1\n")
+    drift = run("verify", "orders")[1]
+    for flags, shown in (((), drift), (("--quiet",), "")):
+        code, out, err = run("verify", "orders", "--output", path, *flags)
+        assert (code, out) == (2, shown)
+        place = "(a URL, not shown)" if path == URL else path
+        assert err.startswith(f"icecrown: error: The report cannot be written to {place} (")
+        assert err.count("\n") == 1
+        assert "the store folder" not in err
+        assert SECRET not in err
+
+
+def test_the_error_of_a_write_keeps_no_password() -> None:
+    outcome = _command.Outcome(_command.ExitCode.MATCH, ())
+    with pytest.raises(_errors.OptionError) as caught:
+        _command.deliver(outcome, "console", Path(URL), values=False, quiet=True)
+    assert SECRET not in str(caught.value)
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+
+
 # --- Errors and exit codes ----------------------------------------------------------------------
 
 
@@ -819,6 +992,15 @@ def test_a_control_character_in_a_reference_is_escaped(run: Any) -> None:
         ["diff", "a.csv", "b.csv", "--config", "icecrown.toml"],
         ["verify", "orders", "--strict"],
         ["verify", "orders", "--key", "id"],
+        ["verify", "orders", "--format", "xml"],
+        ["verify", "orders", "--output"],
+        ["diff", "--schema", "orders", "--show-values"],
+        ["diff", "--schema", "a.csv", "b.csv", "--show-values"],
+        *(
+            [*command, *flag]
+            for command in (["freeze", "orders"], ["accept", "orders"], ["status"])
+            for flag in (["--format", "json"], ["--output", "report.txt"], ["--show-values"])
+        ),
     ],
 )
 def test_a_usage_error(run: Any, arguments: Sequence[str], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1014,6 +1196,14 @@ def test_a_terminal_shows_the_banner(monkeypatch: pytest.MonkeyPatch) -> None:
     banner = f"Project Icecrown {icecrown.__version__} - Gunship Battle\n"
     assert shown("status") == f"{banner}orders: no baseline\n"
     assert shown("status", "--quiet") == ""
+    equal = ("diff", "--schema", "orders.csv", "orders.csv")
+    assert shown(*equal) == f"{banner}schema: equal.\n"
+    assert shown(*equal, "--format", "markdown") == "### schema: equal\n"
+    assert shown(*equal, "--format", "json").startswith("{\n")
+    to_file = (*equal, "--format", "markdown", "--output", "report.md")
+    assert shown(*to_file) == f"{banner}schema: equal.\n"
+    assert shown(*to_file, "--quiet") == ""
+    assert Path("report.md").read_text("utf-8") == "### schema: equal\n"
     monkeypatch.setenv("NO_COLOR", "1")
     assert shown("status") == "orders: no baseline\n"
 
@@ -1123,3 +1313,20 @@ def test_an_output_that_cannot_be_written(argument: str, unbuffered: bool) -> No
     assert done.returncode == 2
     assert done.stderr.startswith(b"icecrown: error: The system refused to read or write a file")
     assert done.stderr.count(b"\n") == 1
+
+
+@needs_full
+def test_a_link_or_a_device_is_written_in_place(run: Any) -> None:
+    assert run("freeze", "orders")[0] == 0
+    write("old\n", "target.txt")
+    Path("link.txt").symlink_to("target.txt")
+    given = ("verify", "orders", "--format", "markdown", "--output")
+    report = "### `orders` verify: match\n\n2 rows.\n"
+    assert run(*given, "link.txt")[0] == 0
+    assert Path("link.txt").is_symlink()
+    assert Path("target.txt").read_text("utf-8") == report
+    done = start(*given, "/dev/stdout", stdout=subprocess.PIPE)
+    assert (done.returncode, done.stdout.decode()) == (0, f"orders: match. 2 rows.\n{report}")
+    code, out, err = run(*given, str(FULL))
+    assert (code, out) == (2, "orders: match. 2 rows.\n")
+    assert f"cannot be written to {FULL} (No space left on device). Free some space if" in err

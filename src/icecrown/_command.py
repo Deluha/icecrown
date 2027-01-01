@@ -1,4 +1,4 @@
-"""What the `icecrown` command does: its subcommands, their report and the exit codes."""
+"""What the `icecrown` command does: its subcommands, where their report goes, the exit codes."""
 
 from __future__ import annotations
 
@@ -26,14 +26,15 @@ from icecrown._gate import (
     has_column_fingerprints,
     verify,
 )
-from icecrown._messages import bounded, counted, without_urls
+from icecrown._messages import as_text, bounded, counted, say, without_urls
+from icecrown._reports import Report, as_console, as_json, as_markdown, report_of
 from icecrown._row_diff import diff
 from icecrown._schema_diff import diff_schema
 from icecrown._sources import anchor_reference
 from icecrown._store import baseline_path, frozen_path, read_baseline
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
 
     from icecrown._config import Config, Snapshot
@@ -68,10 +69,62 @@ _CODES: tuple[tuple[type[Exception], ExitCode], ...] = (
 
 @dataclass(frozen=True, slots=True)
 class Outcome:
-    """How a subcommand ended: its exit code, and the lines of its report."""
+    """How a subcommand ended: its exit code, and its report or else the lines that it says."""
 
     code: ExitCode
-    lines: tuple[str, ...]
+    said: Report | tuple[str, ...]
+
+
+FORMS: dict[str, Callable[[Report, bool], str]] = {
+    "console": lambda report, values: as_console(report, values=values),
+    "markdown": lambda report, values: as_markdown([report], values=values),
+    "json": lambda report, values: as_json([report], values=values),
+}
+"""The forms of a report, by the name that `--format` gives them."""
+
+
+def deliver(outcome: Outcome, form: str, path: Path | None, *, values: bool, quiet: bool) -> None:
+    """Write what a subcommand said to standard output, and its report to a file on request.
+
+    Args:
+        outcome: How the subcommand ended.
+        form: One of `FORMS`, for the file if there is one and else for standard output.
+        path: The file, relative to the working directory, or None. With a file, standard output
+            gets the console form.
+        values: Whether the report shows keys and other cell values.
+        quiet: Whether standard output gets nothing.
+
+    Raises:
+        OptionError: If the file cannot be written.
+        OSError: If standard output cannot be written.
+    """
+    said = outcome.said
+
+    def lines(form: str) -> Sequence[str]:
+        return FORMS[form](said, values).split("\n") if isinstance(said, Report) else said
+
+    if not quiet:
+        say(*lines(form if path is None else "console"))
+    if path is not None:
+        _write_report(path, as_text(lines(form)))
+
+
+def _write_report(path: Path, text: str) -> None:
+    problem = ""
+    try:
+        # In place, because a rename would replace a link or a device.
+        with path.open("w", encoding="utf-8", newline="\n") as file:
+            file.write(text)
+    except OSError as err:
+        problem = err.strerror or type(err).__name__
+    if problem:
+        # Outside the handler, because the error holds the path, which can be a URL with a password.
+        msg = (
+            f"The report cannot be written to {without_urls(str(path))} ({problem}). Free some "
+            "space if the disk is full. Otherwise name a file that you may write, in a folder that "
+            "exists, with --output. Then run the command again."
+        )
+        raise OptionError(msg)
 
 
 def run_status(path: Path) -> Outcome:
@@ -140,7 +193,8 @@ def run_diff(
         found = diff(before, after, **rows)
     warned = any(finding.severity is Severity.WARNING for finding in found.findings)
     code = ExitCode.MATCH if found and not (strict and warned) else ExitCode.DRIFT
-    return Outcome(code, tuple(str(found).split("\n")))
+    name = before if after is None else None
+    return Outcome(code, report_of(found, name, passed=code is ExitCode.MATCH))
 
 
 def _diff_snapshot(path: Path, name: str, *, schema_only: bool) -> SchemaDiff | TableDiff:
@@ -272,7 +326,7 @@ def _verify(config: Config, snapshot: Snapshot) -> Outcome:
         directory=config.directory,
     )
     code = ExitCode.MATCH if result else ExitCode.DRIFT
-    return Outcome(code, tuple(str(result).split("\n")))
+    return Outcome(code, report_of(result, snapshot.name, passed=code is ExitCode.MATCH))
 
 
 GATE: dict[str, Callable[[Config, Snapshot], Outcome]] = {
