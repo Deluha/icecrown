@@ -35,7 +35,8 @@ _MOVES_HEAD = ["| Column | Key | Before | After |", "|---|---|---|---|"]
 def as_markdown(reports: Sequence[Report], *, values: bool) -> str:
     """Return the Markdown form of reports, one after the other, in at most 60,000 characters.
 
-    A summary of more than one comes first, so that the cut of a long report never hides a drift.
+    A summary of more than one comes first, so that the cut of a long report never hides that one
+    drifted. Only the table of hundreds of snapshots can lose rows itself.
 
     Args:
         reports: The reports.

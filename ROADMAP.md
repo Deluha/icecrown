@@ -990,7 +990,7 @@ Decided (delegated, 2027-01-01):
   3 snapshots: 1 match, 1 drift (ledger), 1 error (customers).
   ```
 
-  In Markdown it comes first, so that the cut at 60,000 characters never hides a drift:
+  In Markdown it comes first, so that the cut at 60,000 characters never hides that one drifted:
 
   ```markdown
   ### 3 snapshots: 1 match, 1 drift, 1 error

@@ -31,7 +31,8 @@ without its changelog entry fails before it is tagged. If a run still fails afte
 stays — `v*` tags can be neither moved nor deleted. Fix the cause in a pull request and release the
 next version (`X.Y.Z+1`, or `.devN+1` for a rehearsal); the failed tag gets no release. A failure
 after TestPyPI succeeded can be re-run from the `pypi` job once its cause is fixed outside the
-code.
+code. So can a failure of `docs build` or `publish the documentation`, for example because GitHub Pages
+was off: the package is published without the site, and no new version is needed.
 
 ## One-time setup (owner)
 

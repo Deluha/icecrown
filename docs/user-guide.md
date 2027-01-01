@@ -836,8 +836,10 @@ HTML. A Markdown report has at most 60,000 characters, to fit into a comment on 
 its end, and its last line says so.
 
 **More than one snapshot.** `icecrown verify` without a name writes one report of
-[all snapshots](#all-snapshots-at-once). In Markdown it starts with a summary, which a cut at the end leaves in
-place. The part of each snapshot follows, and that of an error has the exit code and the message:
+[all snapshots](#all-snapshots-at-once). In Markdown it starts with a summary. A cut at the end leaves its
+heading with the counts in place, and its table too unless there are hundreds of snapshots. The part of each
+snapshot follows, and that of an error has the exit code and the message. A message of more than 300
+characters loses its middle there; standard error and the JSON report have all of it:
 
 ```markdown
 ### 3 snapshots: 1 match, 1 drift, 1 error
@@ -898,7 +900,8 @@ orders: drift. 1 row added, 1 row removed, 2 rows changed. 120 rows before, 120 
 
 A run of [all snapshots](#all-snapshots-at-once) exits with the highest code that any of them gave. So 0 means
 that all of them match, and 1 that all were compared and at least one drifted. A higher code can hide a drift,
-which the report still shows.
+which the report still shows. If the file of `--output` cannot be written, the exit code is 2, whatever the
+snapshots gave.
 
 A failure while Python starts or imports the package, such as a broken installation of pyarrow, happens
 before the command can catch it, and Python then exits with 1 too. A CI job that must tell drift from a
