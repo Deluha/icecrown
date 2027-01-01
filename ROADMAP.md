@@ -127,7 +127,7 @@ Accepted as proposed (owner, 2026-11-25):
 | 3 — Lord Marrowgar: findings and schema diff | Merged | [#15](https://github.com/Deluha/icecrown/pull/15) |
 | 4 — Blood Prince Council: row and value diff | Merged | [#16](https://github.com/Deluha/icecrown/pull/16) |
 | 5 — Deathbringer Saurfang: the full gate | Merged | [#17](https://github.com/Deluha/icecrown/pull/17) |
-| 6 — Lady Deathwhisper: reports | Not started | |
+| 6 — Lady Deathwhisper: reports | In review | [#18](https://github.com/Deluha/icecrown/pull/18) |
 | 7 — The Lich King: suite and release | Not started | |
 
 ### Running a phase
