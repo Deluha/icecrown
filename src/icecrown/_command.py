@@ -217,7 +217,14 @@ def _record(
     )
     size = f"{counted(soul.row_count, 'row')}, {counted(len(soul.columns), 'column')}"
     path = baseline_path(config.directory, soul.name)
-    return Outcome(ExitCode.MATCH, (f"{soul.name}: {verb}. {size}.", f"  baseline: {path}"))
+    lines = [f"{soul.name}: {verb}. {size}.", f"  baseline: {path}"]
+    if snapshot.tolerances and not snapshot.frozen_copy:
+        lines.append(
+            "  warning: the declared tolerances will not be applied, because icecrown verify needs "
+            "a frozen copy for that. Declare frozen_copy = true in the file, and run: icecrown "
+            f"accept {soul.name}"
+        )
+    return Outcome(ExitCode.MATCH, tuple(lines))
 
 
 def _verify(config: Config, snapshot: Snapshot) -> Outcome:
@@ -225,6 +232,9 @@ def _verify(config: Config, snapshot: Snapshot) -> Outcome:
     result = verify(
         anchor_reference(snapshot.source, snapshot.folder),
         snapshot.name,
+        # A key alone is for `icecrown diff`, and `verify` refuses one without tolerances.
+        key=snapshot.key if snapshot.tolerances else None,
+        tolerances=snapshot.tolerances,
         **_capture_options(snapshot),
         url_env=snapshot.url_env,
         directory=config.directory,

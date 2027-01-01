@@ -23,6 +23,9 @@ if TYPE_CHECKING:
 
 _ROW_HASH = "icecrown.row_hash"
 
+# Not `freeze`, which refuses a snapshot that has a baseline.
+_REMEDY = "Restore the file, or accept the snapshot again with a frozen copy."
+
 # Parquet has no such type, or pyarrow writes values out of the range of the file's type wrongly.
 _STORED_TYPES = {
     pa.string_view(): pa.large_string(),
@@ -113,14 +116,13 @@ def read_copy(directory: Path, soul: Soul) -> Capture:
             # which would hold the raw bytes of the file beside the table that is read from them.
             table = pq.ParquetFile(file, pre_buffer=False).read(use_threads=False)
     except FileNotFoundError as err:
-        msg = f"{missing_copy(path, soul.name)} Freeze the snapshot again with a copy."
+        msg = f"{missing_copy(path, soul.name)} {_REMEDY}"
         raise FrozenCopyError(msg) from err
     except (pa.ArrowException, OSError, UnicodeDecodeError) as err:
         # The last comes from a damaged column name.
         msg = (
             f"{path}: The frozen copy cannot be read as a Parquet file. The usual cause is a file "
-            "that was cut off or changed. Restore the file, or freeze the snapshot again with a "
-            "copy."
+            f"that was cut off or changed. {_REMEDY}"
         )
         raise FrozenCopyError(msg) from err
 
@@ -199,5 +201,5 @@ def _stored_type(arrow: pa.DataType) -> pa.DataType:
 def _mismatch(path: Path, problem: str) -> FrozenCopyError:
     return FrozenCopyError(
         f"{path}: The frozen copy does not belong to the baseline: {problem}. The usual cause is "
-        "a copy left behind by a branch switch, or changed. Freeze the snapshot again with a copy."
+        f"a copy left behind by a branch switch, or changed. {_REMEDY}"
     )

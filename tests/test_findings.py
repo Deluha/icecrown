@@ -51,6 +51,7 @@ def test_the_values_of_the_enumerations_are_text() -> None:
         "uncompared",
         "rows_reordered",
         "unkeyed",
+        "tolerances_unapplied",
     ]
 
 

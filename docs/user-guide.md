@@ -94,7 +94,8 @@ that line yourself.
 
 `verify` uses the options that the baseline recorded, so it needs only the table, the name and the
 `directory`. It accepts the first six as well, and raises an `OptionError` when one differs from the
-recorded value. A baseline does not record `url_env`.
+recorded value. A baseline does not record `url_env`, nor the `key` and the `tolerances` that
+[`verify` can apply](#tolerances-in-verify).
 
 Rounding does not absorb every small difference: two values that differ only in the last bit can lie on
 either side of a rounding boundary, and then round to different results. With `rounding={"amount": 2}`,
@@ -120,14 +121,15 @@ characters. These attributes hold everything:
 
 | Attribute | Holds |
 |---|---|
-| `matches` | Whether the fingerprints are equal and every column fits its declared type |
+| `matches` | Whether the fingerprints are equal, or the rows are [within the tolerances](#tolerances-in-verify), and every column fits its declared type |
 | `baseline`, `actual` | What was recorded of the frozen table, and the same of this one |
 | `findings` | Each difference, and what else is worth knowing, as a [`Finding`](#findings) |
-| `changed_columns` | Columns with other values, or, when the number of rows changed, every column that kept its type |
+| `changed_columns` | Columns with other values, or, when the number of rows changed, every column that kept its type; where [tolerances](#tolerances-in-verify) were applied, only the columns with a value beyond its tolerance |
 | `added_columns`, `removed_columns` | Columns that only this table has, or only the baseline |
 | `retyped_columns` | Columns of another logical type, such as a float that was an integer |
 | `unfit_columns` | Columns that do not fit the type that the schema declares |
 | `notes` | What else is worth knowing, such as another time zone or decimal scale; there can be notes on a match too |
+| `diff` | The [`TableDiff`](#compare-rows) with the frozen copy, when [tolerances](#tolerances-in-verify) needed one, otherwise `None` |
 
 The tuples of column names and the notes are derived from `findings`. A table can drift without a changed
 column: the same values, paired differently across rows, are reported as a note.
@@ -172,6 +174,8 @@ A dash means that the comparison never reports the kind:
 | `scale` | `info` | `info` | The column has another decimal scale | The two scales, `none` for none |
 | `storage` | – | `info` | The column is stored as another Arrow type; not said of a retyped or unfit column | The two Arrow types, such as `int32` and `int64` |
 | `nulls` | – | `info` | The column holds nulls on one side only | `none` and `some`, or the reverse |
+| `rows_reordered` | `breaking` | – | The rows that both have are in another order; in `verify` only where [tolerances](#tolerances-in-verify) were applied and `row_order` is on | |
+| `tolerances_unapplied` | `info` | – | The content differs, and the [tolerances](#tolerances-in-verify) were not applied; `detail` says why | |
 
 A [row diff](#compare-rows) reports the columns as a schema diff does, and three more kinds, each about
 the whole table:
@@ -179,7 +183,7 @@ the whole table:
 | Kind | Severity | Says |
 |---|---|---|
 | `uncompared` | `breaking` | The rows were not compared; `detail` names the key columns that are the reason, if any |
-| `rows_reordered` | `breaking` | The rows that both sides have are in another order; only beside a soul with `row_order` |
+| `rows_reordered` | `breaking` | As in `verify`; only beside a soul with `row_order` |
 | `unkeyed` | `info` | Rows differ, and only a key can tell which of them changed |
 
 ### Compare two schemas
@@ -337,6 +341,47 @@ diff: equal. 120 rows.
   further apart than a float can hold, about 1.8e308, never pass.
 - **With `rounding`**, two values are equal when they round to the same number, or when the unrounded values
   are within the tolerance.
+
+#### Tolerances in `verify`
+
+`verify` takes the same `key` and `tolerances`, one never without the other. They need a snapshot with a
+[frozen copy](#options), because a baseline holds no values:
+
+```python
+icecrown.freeze(orders, "orders", frozen_copy=True)
+
+limits = {"amount": icecrown.Tolerance(absolute=0.01)}
+print(icecrown.verify(todays_orders, "orders", key="order_id", tolerances=limits))
+```
+
+```text
+orders: match. 120 rows.
+  within tolerance: 3 rows
+```
+
+When the fingerprints are equal, the table matches and the copy is not read. Otherwise the rows of the copy
+decide, and the report of a drift gives the counts of a row diff:
+
+```text
+orders: drift. 1 row added, 2 rows changed. 120 rows before, 121 rows after.
+  changed amount: 2 rows, largest move 4.5
+  within tolerance: 3 rows
+```
+
+- **`verify` stays stricter than `diff`.** An added column is drift, whatever the rows say. So is another
+  order of the columns with `column_order`.
+- **When the rows cannot be compared**, the table has drifted, and a note says why the tolerances were not
+  applied: the copy is missing, damaged or of another baseline, a key is null or repeated, or a key column is
+  missing or has another type. The rest of the report is then that of a `verify` without tolerances.
+- **A tolerance that cannot apply**, such as one for an unknown column, is an `OptionError` on every run, also
+  when nothing drifted.
+
+Git ignores the copies [by default](#what-to-commit), so a CI job with a fresh checkout has none and reports
+any difference of a float as drift. There are two ways out:
+
+- **Commit a small copy**, at the price of [cell values in version control](#what-the-store-reveals).
+- **Compare two sources** when the data is too large to commit: run the pipeline twice, once with the code
+  before the change and once with the code after it, and give both results to [`diff`](#compare-rows).
 
 ### Read a frozen copy
 
@@ -574,16 +619,18 @@ url_env = "WAREHOUSE_URL"  # default ICECROWN_DB_URL
 The name of a snapshot follows `snapshots.`, and stands in quotes when it holds a dot:
 `[snapshots."orders.v2"]`. `source` is a [reference](#references) and the only key that is required; a
 relative path in it starts at the folder of the file. `key` and `tolerances` are for
-[`icecrown diff NAME`](#diff-from-the-command-line) alone. The other keys are
+[`icecrown diff NAME`](#diff-from-the-command-line) and `icecrown verify NAME`. The other keys are
 [the options of `freeze`](#options), with the same defaults:
 
 - `schema` gives each type by the name that pyarrow prints for it, one of the
   [type names](reference/store-format.md#type-names) of a baseline: a `pyarrow.float64()` is `"double"`.
 - `url_env` is only for a [database](#databases), and names the environment variable. The URL itself never
   belongs in the file.
-- `key` lists the columns that [identify a row](#compare-rows), also when there is only one.
+- `key` lists the columns that [identify a row](#compare-rows), also when there is only one. Without
+  `tolerances`, `icecrown verify` has no use for it.
 - `tolerances` gives for a column its `absolute` [tolerance](#tolerances), its `relative` one, or both. It
-  needs a `key`. `icecrown verify` applies none of them.
+  needs a `key`, and for [`icecrown verify`](#tolerances-in-verify) also `frozen_copy = true`, without which
+  `icecrown freeze` and `icecrown accept` print a warning.
 - `index` is not a key, because a reference is never a DataFrame.
 
 The file is the whole declaration: an option that it leaves out has its default, whatever the baseline
@@ -602,7 +649,7 @@ takes effect at the next `icecrown accept`. An unknown key, a value of another t
 | Command | Does |
 |---|---|
 | `icecrown freeze NAME` | Records the baseline of a snapshot that has none |
-| `icecrown verify NAME` | Compares the data with the baseline |
+| `icecrown verify NAME` | Compares the data with the baseline, [within the tolerances](#tolerances-in-verify) that the file declares |
 | `icecrown accept NAME` | Replaces the baseline with one of the current data, and with the options that the file declares now |
 | `icecrown diff NAME` | [Compares the rows](#diff-from-the-command-line) of the frozen copy with those of the source |
 | `icecrown diff BEFORE AFTER` | Compares the rows of two [references](#references) |
@@ -697,8 +744,8 @@ be a usage error.
 | Code | Meaning |
 |---|---|
 | 0 | The data matches, or the command did what it was asked to |
-| 1 | Drift; in `diff`, a row that differs beyond the tolerances or a breaking change, or with `--strict` also a warning |
-| 2 | A mistake in the arguments, in `icecrown.toml` or in an option, an environment variable that is not set, a missing extra or database driver, a baseline that cannot be used, a frozen copy that is missing or cannot be used, or a file that the system refuses to read or write, such as one in the store folder |
+| 1 | Drift, also when `verify` could not apply the declared tolerances; in `diff`, a row that differs beyond the tolerances or a breaking change, or with `--strict` also a warning |
+| 2 | A mistake in the arguments, in `icecrown.toml` or in an option, an environment variable that is not set, a missing extra or database driver, a baseline that cannot be used, in `diff` a frozen copy that is missing or cannot be used, or a file that the system refuses to read or write, such as one in the store folder |
 | 3 | The snapshot has no baseline |
 | 4 | The source cannot be read, or holds data that cannot be fingerprinted |
 | 5 | An unexpected internal error. Its text is not shown, because it can hold a value; please report it |

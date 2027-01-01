@@ -21,8 +21,8 @@ from icecrown._errors import OptionError, UnsupportedDataError
 from icecrown._findings import Finding, FindingKind, Severity, render
 from icecrown._fingerprint import fingerprint
 from icecrown._frozen import read_copy
-from icecrown._gate import given_options, not_a_float
 from icecrown._messages import counted
+from icecrown._options import given_options, not_a_float
 from icecrown._schema_diff import (
     by_name,
     capture_side,
@@ -47,6 +47,8 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping
 
     import pandas as pd
+
+    from icecrown._soul import Capture
 
 # An old pyarrow cannot select from a view, and joins the chunks of a column to select from it,
 # which can pass the 2 GiB that 32-bit offsets reach.
@@ -116,23 +118,35 @@ class TableDiff:
         count of the rest. A line or a name of more than 300 characters loses its middle. An
         unprintable character, such as a line break in a column name, is escaped.
         """
-        details = describe(self.columns)
-        if self.rows_within_tolerance:
-            details.append(f"  within tolerance: {counted(self.rows_within_tolerance, 'row')}")
+        details = row_details(self)
         if self:
             headline = f"diff: equal. {counted(self.rows_after, 'row')}."
             return render(headline, self.findings, details)
-        # Without a key, a row that seems new may be one that changed.
-        added, removed = ("added", "removed") if self.key else ("appeared", "disappeared")
-        counts = {added: self.rows_added, removed: self.rows_removed, "changed": self.rows_changed}
-        differ = ", ".join(
-            f"{counted(count, 'row')} {verb}" for verb, count in counts.items() if count
-        )
-        sizes = (
-            f"{counted(self.rows_before, 'row')} before, {counted(self.rows_after, 'row')} after"
-        )
+        differ, sizes = row_counts(self)
         parts = ["diff: different", *([differ] if differ else []), sizes]
         return render(f"{'. '.join(parts)}.", self.findings, details)
+
+
+class UnmatchableKeyError(OptionError):
+    """A key that is null or not unique in the data, which `verify` reports instead of raising."""
+
+
+def row_counts(found: TableDiff) -> tuple[str, str]:
+    """Return how many rows differ, in words and empty when none does, and the size of each side."""
+    # Without a key, a row that seems new may be one that changed.
+    added, removed = ("added", "removed") if found.key else ("appeared", "disappeared")
+    counts = {added: found.rows_added, removed: found.rows_removed, "changed": found.rows_changed}
+    differ = ", ".join(f"{counted(count, 'row')} {verb}" for verb, count in counts.items() if count)
+    sizes = f"{counted(found.rows_before, 'row')} before, {counted(found.rows_after, 'row')} after"
+    return differ, sizes
+
+
+def row_details(found: TableDiff) -> list[str]:
+    """Return the lines of a report on the columns that changed and the rows within tolerance."""
+    details = describe(found.columns)
+    if found.rows_within_tolerance:
+        details.append(f"  within tolerance: {counted(found.rows_within_tolerance, 'row')}")
+    return details
 
 
 def diff(  # noqa: PLR0913  # the capture options, by keyword
@@ -210,36 +224,51 @@ def diff(  # noqa: PLR0913  # the capture options, by keyword
     require_reference(url_env, before, after)
 
     if isinstance(before, Soul):
-        old = read_copy(Path(directory), before)
-        # Not that of the copy, which can store a column as another type than it arrived as.
-        was = before
+        # Not the soul of the copy, which can store a column as another type than it arrived as.
+        old = replace(read_copy(Path(directory), before), soul=before)
     else:
         old = capture_side(before, options, url_env, rows=True)
-        was = old.soul
     new = capture_side(after, options, url_env, rows=True)
-    now = new.soul
     unfit = {**old.unfit, **new.unfit}
-    _refuse_unusable(options, names, limits, (was, now), unfit)
+    refuse_unusable(options, names, limits, (old.soul, new.soul), unfit)
+    return compare_rows(old, new, names, limits)
 
+
+def compare_rows(
+    old: Capture, new: Capture, key: tuple[str, ...], tolerances: Mapping[str, Tolerance]
+) -> TableDiff:
+    """Compare the rows of two captures, after `refuse_unusable` has checked the options.
+
+    Args:
+        old: The capture to compare with, with its row hashes.
+        new: The capture that may have changed, made with the same options and its row hashes.
+        key: The names of the key columns, none without a key.
+        tolerances: How far the values of a column may move.
+
+    Raises:
+        UnmatchableKeyError: If a key is null or not unique on a side.
+    """
+    was, now, options = old.soul, new.soul, new.soul.options
+    unfit = {**old.unfit, **new.unfit}
     comparable = [column.name for column in comparable_columns(was, now, unfit)]
     found = TableDiff(
         findings=tuple(schema_findings(was, now, unfit)),
-        key=names,
+        key=key,
         rows_before=was.row_count,
         rows_after=now.row_count,
     )
     everything = len(comparable) == len(was.columns) == len(now.columns)
-    apart = [name for name in names if name not in comparable]
+    apart = [name for name in key if name not in comparable]
     if apart or not (comparable or everything):
         return _with_finding(found, FindingKind.UNCOMPARED, detail=_why_uncompared(apart))
     old_rows, new_rows = (
         side.row_hashes if everything else _hashes(side.values.select(comparable), options)
         for side in (old, new)
     )
-    if not names:
+    if not key:
         return _count_rows(found, old_rows, new_rows, options)
     before_side, after_side = old.values.select(comparable), new.values.select(comparable)
-    return _match_rows(found, (before_side, old_rows), (after_side, new_rows), options, limits)
+    return _match_rows(found, (before_side, old_rows), (after_side, new_rows), options, tolerances)
 
 
 def _match_rows(
@@ -345,7 +374,7 @@ def _key_hashes(keys: pa.Table, side: str, options: CaptureOptions) -> pa.Chunke
     """Return the hash of the key of each row.
 
     Raises:
-        OptionError: If a key is null or not unique.
+        UnmatchableKeyError: If a key is null or not unique.
     """
     names = ", ".join(f'"{name}"' for name in keys.column_names)
     # As it is hashed, so that a NaN is missing when the options say so.
@@ -356,7 +385,7 @@ def _key_hashes(keys: pa.Table, side: str, options: CaptureOptions) -> pa.Chunke
             f"The key {names} is null in {counted(nulls, 'row')} of the side {side}, and a null "
             "identifies no row. Choose columns without nulls, or leave those rows out."
         )
-        raise OptionError(msg)
+        raise UnmatchableKeyError(msg)
     hashes = _hashes(keys, options)
     repeated = len(hashes) - pc.count_distinct(hashes).as_py()
     if repeated:
@@ -365,7 +394,7 @@ def _key_hashes(keys: pa.Table, side: str, options: CaptureOptions) -> pa.Chunke
             f"an earlier row is {repeated}. Add a column that tells them apart to the key, or "
             "remove the duplicates."
         )
-        raise OptionError(msg)
+        raise UnmatchableKeyError(msg)
     return hashes
 
 
@@ -438,7 +467,7 @@ def _refuse_recorded(given: Iterable[str]) -> None:
         raise OptionError(msg)
 
 
-def _refuse_unusable(
+def refuse_unusable(
     options: CaptureOptions,
     key: Sequence[str],
     tolerances: Mapping[str, Tolerance],

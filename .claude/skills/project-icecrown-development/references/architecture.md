@@ -29,6 +29,7 @@ points. Planned modules carry the phase that adds them.
 | `_schema_diff.py` | Lord Marrowgar | Schema comparison of two souls | 3 |
 | `_row_diff.py` | Blood Prince Council | Reconciliation of rows, with a key or without | 4 |
 | `_value_diff.py` | Blood Prince Council | Which values of matched rows changed; `Tolerance` | 4 |
+| `_options.py` | — | The checks of the options that the gate and the row diff share | 5 |
 | `_gate.py` | Deathbringer Saurfang | `freeze`, `verify` and `accept`; tolerances | 1, 2, 5 |
 | `pytest_plugin.py` | Deathbringer Saurfang | The `frostmourne` fixture (entry point, flow only) | 5 |
 | `_reports/` | Lady Deathwhisper | Markdown and JSON reports | 6 |

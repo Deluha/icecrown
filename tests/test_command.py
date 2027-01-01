@@ -586,6 +586,67 @@ def test_diff_agrees_with_verify(
     assert run("diff", "orders")[0] == code
 
 
+TOLERANT = 'key = ["id"]\ntolerances = { amount = { absolute = 0.01 } }\n'
+
+
+def test_verify_applies_the_declared_tolerances(run: Any) -> None:
+    declare(f"{PARQUET}{TOLERANT}")
+    save(BEFORE)
+    assert run("freeze", "orders")[0] == 0
+    save(with_column("amount", [1.004, VALUE, 3.0]))
+    report = "orders: match. 3 rows.\n  within tolerance: 1 row\n"
+    assert run("verify", "orders") == (0, report, "")
+    save(with_column("amount", [1.004, VALUE, 7.5]))
+    report = (
+        "orders: drift. 1 row changed. 3 rows before, 3 rows after.\n"
+        "  changed amount: 1 row, largest move 4.5\n"
+        "  within tolerance: 1 row\n"
+    )
+    assert run("verify", "orders") == (1, report, "")
+
+
+def test_verify_without_a_copy_says_that_no_tolerance_was_applied(run: Any) -> None:
+    declare(f"{PARQUET}{TOLERANT}")
+    save(BEFORE)
+    assert run("freeze", "orders")[0] == 0
+    Path(".icecrown/frozen/orders.parquet").unlink()
+    assert run("verify", "orders") == (0, "orders: match. 3 rows.\n", "")
+    save(with_column("amount", [1.004, VALUE, 3.0]))
+    code, out, err = run("verify", "orders")
+    assert (code, err) == (1, "")
+    assert out.startswith(
+        "orders: drift. 3 rows, as in the baseline.\n"
+        "  changed: amount\n"
+        "  note: the declared tolerances were not applied, because there is no frozen copy"
+    )
+
+
+def test_a_key_alone_is_no_matter_of_verify(run: Any) -> None:
+    declare(f'{PARQUET}key = ["id"]\n')
+    save(BEFORE)
+    assert run("freeze", "orders")[0] == 0
+    save(with_column("amount", [1.004, VALUE, 3.0]))
+    drift = "orders: drift. 3 rows, as in the baseline.\n  changed: amount\n"
+    assert run("verify", "orders") == (1, drift, "")
+
+
+def test_tolerances_without_a_copy_are_warned_of(run: Any) -> None:
+    save(BEFORE)
+    bare = PARQUET.replace("frozen_copy = true\n", "")
+    declare(f"{bare}{TOLERANT}")
+    for command in ("freeze", "accept"):
+        code, out, err = run(command, "orders")
+        assert (code, err) == (0, "")
+        (warning,) = [line for line in out.splitlines() if line.startswith("  warning: ")]
+        assert "frozen_copy = true" in warning
+        assert warning.endswith("run: icecrown accept orders")
+    assert run("accept", "orders", "--quiet") == (0, "", "")
+    for text in (f"{PARQUET}{TOLERANT}", bare, f'{bare}key = ["id"]\n'):
+        declare(text)
+        code, out, _ = run("accept", "orders")
+        assert (code, "warning" in out) == (0, False)
+
+
 @pytest.mark.usefixtures("color")
 def test_no_output_holds_a_key_or_a_value(run: Any) -> None:
     keyed = f'{PARQUET}key = ["id"]\n'

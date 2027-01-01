@@ -25,6 +25,8 @@ from icecrown import (
     Severity,
     SnapshotNameError,
     Soul,
+    TableDiff,
+    Tolerance,
     UnsupportedDataError,
     VerifyResult,
     accept,
@@ -32,6 +34,7 @@ from icecrown import (
     verify,
 )
 from icecrown._frozen import read_copy
+from icecrown._sources import read_table
 from icecrown._store import read_baseline
 from test_store import tree
 
@@ -1042,6 +1045,273 @@ def test_the_finding_of_an_unfit_column_says_why(store: Path) -> None:
         "unfit", column="x", before="integer", after="string", detail=finding.detail
     )
     assert result.notes == (finding.detail,)
+
+
+# --- Tolerances ---------------------------------------------------------------------------------
+
+LIMITS = {"amount": Tolerance(absolute=0.1)}
+WITHIN = with_column(ORDERS, "amount", pa.array([1.5, 2.3, 4.0]))
+BEYOND = with_column(ORDERS, "amount", pa.array([1.5, 2.3, 8.5]))
+
+
+def tolerate(
+    store: Path, after: pa.Table, before: pa.Table = ORDERS, limits: Any = LIMITS, **options: Any
+) -> VerifyResult:
+    """Freeze one table with a copy and the options, and verify the other with tolerances."""
+    freeze(before, "orders", directory=store, **{"frozen_copy": True, **options})
+    return verify(after, "orders", key="id", tolerances=limits, directory=store)
+
+
+def unapplied(result: VerifyResult) -> str:
+    """Return why the tolerances were not applied, once that is known to be drift."""
+    assert not result
+    (finding,) = (one for one in result.findings if one.kind is FindingKind.TOLERANCES_UNAPPLIED)
+    assert (finding.severity, finding.column) == (Severity.INFO, None)
+    assert finding.detail is not None
+    assert finding.detail.startswith("the declared tolerances were not applied")
+    assert f"  note: {finding.detail[:100]}" in str(result)
+    return finding.detail
+
+
+def test_rows_within_tolerance_match(store: Path) -> None:
+    result = tolerate(store, WITHIN)
+    assert result
+    assert str(result) == "orders: match. 3 rows.\n  within tolerance: 1 row"
+    assert (result.findings, result.changed_columns) == ((), ())
+    assert isinstance(result.diff, TableDiff)
+    assert result.diff.rows_within_tolerance == 1
+    assert not verify(WITHIN, "orders", directory=store)
+
+
+def test_rows_beyond_tolerance_are_drift(store: Path) -> None:
+    after = pa.concat_tables([BEYOND, ORDERS[:1].set_column(0, "id", pa.array([9]))])
+    result = tolerate(store, after)
+    assert not result
+    assert str(result) == (
+        "orders: drift. 1 row added, 1 row changed. 3 rows before, 4 rows after.\n"
+        "  changed amount: 1 row, largest move 4.5\n"
+        "  within tolerance: 1 row"
+    )
+    # Not the city, whose fingerprint differs too because a row was added.
+    assert result.changed_columns == ("amount",)
+    assert result.findings == (breaking("changed", column="amount"),)
+
+
+def test_rows_added_alone_change_no_column(store: Path) -> None:
+    result = tolerate(store, pa.concat_tables([ORDERS, ORDERS[:1].set_column(0, "id", [[9]])]))
+    assert str(result) == "orders: drift. 1 row added. 3 rows before, 4 rows after."
+    assert (bool(result), result.changed_columns) == (False, ())
+
+
+def test_a_column_without_a_tolerance_is_compared_exactly(store: Path) -> None:
+    result = tolerate(store, with_column(WITHIN, "city", pa.array(["Oslo", "Bonn", None])))
+    assert not result
+    assert result.changed_columns == ("city",)
+
+
+def test_equal_fingerprints_do_not_read_the_copy(
+    store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*_: object) -> NoReturn:
+        pytest.fail("the copy was read")
+
+    monkeypatch.setattr("icecrown._gate.read_copy", refuse)
+    result = tolerate(store, ORDERS, frozen_copy=False)
+    assert (bool(result), result.diff, result.findings) == (True, None, ())
+    # Nor does a verify without tolerances.
+    assert verify(WITHIN, "orders", directory=store).diff is None
+
+
+def test_the_source_is_read_once(store: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[Any] = []
+
+    def count(*arguments: Any, **options: Any) -> pa.Table:
+        calls.append(arguments)
+        return read_table(*arguments, **options)
+
+    freeze(ORDERS, "orders", directory=store, frozen_copy=True)
+    monkeypatch.setattr("icecrown._gate.read_table", count)
+    assert verify(WITHIN, "orders", key="id", tolerances=LIMITS, directory=store)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("given", "problem"),
+    [
+        ({"tolerances": LIMITS}, "tolerances is given without a key"),
+        ({"key": "id"}, "key is given without tolerances.*with diff"),
+        ({"key": "id", "tolerances": {}}, "key is given without tolerances"),
+        ({"key": [], "tolerances": LIMITS}, "key names no column"),
+        ({"key": "amount", "tolerances": LIMITS}, "names the key column 'amount'"),
+        ({"key": "id", "tolerances": {"amount": 0.1}}, "not a Tolerance"),
+    ],
+)
+def test_a_key_or_tolerances_that_cannot_be_used(store: Path, given: Any, problem: str) -> None:
+    freeze(ORDERS, "orders", directory=store)
+    with pytest.raises(OptionError, match=problem):
+        # Before the source is read, which would be another error.
+        verify(store / "gone.parquet", "orders", directory=store, **given)
+
+
+@pytest.mark.parametrize("after", [ORDERS, BEYOND], ids=["equal", "drift"])
+@pytest.mark.parametrize(
+    ("given", "problem"),
+    [
+        ({"key": "gone", "tolerances": LIMITS}, "key names the column 'gone'"),
+        ({"key": "id", "tolerances": {"gone": Tolerance(absolute=1)}}, "names the column 'gone'"),
+        ({"key": "id", "tolerances": {"city": Tolerance(absolute=1)}}, "hashed as string"),
+    ],
+)
+def test_a_mistake_does_not_wait_for_the_day_of_drift(
+    store: Path, after: pa.Table, given: Any, problem: str
+) -> None:
+    freeze(ORDERS, "orders", directory=store)
+    with pytest.raises(OptionError, match=problem):
+        verify(after, "orders", directory=store, **given)
+
+
+def test_without_a_copy_the_tolerances_are_not_applied(store: Path) -> None:
+    result = tolerate(store, WITHIN, frozen_copy=False)
+    detail = unapplied(result)
+    assert "because there is no frozen copy" in detail
+    assert detail.endswith("accept the snapshot again with a frozen copy.")
+    assert str(result).startswith(
+        "orders: drift. 3 rows, as in the baseline.\n  changed: amount\n  note: "
+    )
+    assert (result.diff, result.changed_columns) == (None, ("amount",))
+
+
+def test_a_stale_or_damaged_copy_is_not_used(store: Path) -> None:
+    freeze(BEYOND, "other", directory=store, frozen_copy=True)
+    freeze(ORDERS, "orders", directory=store)
+    copy = store / "frozen" / "orders.parquet"
+    (store / "frozen" / "other.parquet").rename(copy)
+    given: Any = {"key": "id", "tolerances": LIMITS, "directory": store}
+    assert "does not belong to the baseline" in unapplied(verify(WITHIN, "orders", **given))
+    copy.write_bytes(b"not Parquet")
+    assert "cannot be read as a Parquet file" in unapplied(verify(WITHIN, "orders", **given))
+    assert verify(ORDERS, "orders", **given)
+
+
+@pytest.mark.parametrize(
+    ("ids", "problem"),
+    [([1, 2, 2], "is not unique in the side after"), ([1, 2, None], "is null in 1 row")],
+)
+def test_a_key_that_matches_no_rows_is_drift(store: Path, ids: list[Any], problem: str) -> None:
+    result = tolerate(store, with_column(WITHIN, "id", pa.array(ids, pa.int64())))
+    assert problem in unapplied(result)
+    assert (result.diff, result.changed_columns) == (None, ("id", "amount"))
+
+
+@pytest.mark.parametrize("ids", [None, ["1", "2", "3"]], ids=["removed", "retyped"])
+def test_rows_without_their_key_column_are_not_compared(store: Path, ids: Any) -> None:
+    after = WITHIN.drop_columns(["id"]) if ids is None else with_column(WITHIN, "id", pa.array(ids))
+    result = tolerate(store, after)
+    assert "these key columns are not on both sides with the same type: id" in unapplied(result)
+    assert result.diff is not None
+    assert result.diff.rows_changed is None
+    assert result.changed_columns == ("amount",)
+    assert str(result).startswith("orders: drift. 3 rows, as in the baseline.\n  changed: amount\n")
+
+
+def test_an_added_column_is_drift_whatever_the_rows_say(store: Path) -> None:
+    result = tolerate(store, WITHIN.append_column("new", pa.array([1, 2, 3])))
+    assert result.diff
+    assert not result
+    assert result.findings == (breaking("added", column="new", after="integer"),)
+    assert str(result) == (
+        "orders: drift. 3 rows, as in the baseline.\n  within tolerance: 1 row\n  added: new"
+    )
+
+
+@pytest.mark.parametrize("after", [ORDERS, WITHIN], ids=["order alone", "values too"])
+@pytest.mark.parametrize("declared", [True, False])
+def test_another_order_of_the_columns_is_drift_when_it_counts(
+    store: Path, after: pa.Table, declared: bool
+) -> None:
+    result = tolerate(store, after.select(["amount", "id", "city"]), column_order=declared)
+    assert bool(result) is not declared
+    assert result.findings == ((breaking("reordered"),) if declared else ())
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_another_order_of_the_rows_is_drift_when_it_counts(store: Path, declared: bool) -> None:
+    result = tolerate(store, WITHIN.take([1, 0, 2]), row_order=declared)
+    assert bool(result) is not declared
+    assert result.findings == ((breaking("rows_reordered"),) if declared else ())
+    assert ("  note: the rows are in another order" in str(result)) is declared
+
+
+def test_another_time_zone_or_scale_is_noted_once(store: Path) -> None:
+    def table(zone: str, scale: int, second: int) -> pa.Table:
+        return pa.table(
+            {
+                "id": [1],
+                "at": pa.array([second], pa.timestamp("s", zone)),
+                "price": pa.array([Decimal(second)], pa.decimal128(9, scale)),
+            }
+        )
+
+    limits = {"at": Tolerance(absolute=1), "price": Tolerance(absolute=1)}
+    after = table("Europe/Oslo", 3, 11)
+    result = tolerate(store, after, before=table("UTC", 2, 10), limits=limits)
+    # The gate calls neither drift, with tolerances or without.
+    assert result
+    assert result.findings == (
+        info("time_zone", column="at", before="UTC", after="Europe/Oslo"),
+        info("scale", column="price", before="2", after="3"),
+    )
+
+
+def test_a_rounded_column_has_a_tolerance_too(store: Path) -> None:
+    before = with_column(ORDERS, "amount", pa.array([1.04, 2.04, 3.04]))
+    # Equal once rounded; rounded to another number but within the tolerance; and beyond it.
+    after = with_column(ORDERS, "amount", pa.array([0.96, 2.06, 3.5]))
+    limits = {"amount": Tolerance(absolute=0.05)}
+    result = tolerate(store, after, before=before, limits=limits, rounding={"amount": 1})
+    assert result.diff is not None
+    assert (result.diff.rows_changed, result.diff.rows_within_tolerance) == (1, 1)
+    given: Any = {"key": "id", "tolerances": limits, "directory": store}
+    assert verify(with_column(after, "amount", pa.array([0.96, 2.06, 3.04])), "orders", **given)
+
+
+def test_an_unfit_column_is_drift_whatever_the_rows_say(store: Path) -> None:
+    schema = pa.schema({"city": pa.int64()})
+    before = with_column(ORDERS, "city", pa.array([1, 2, 3]))
+    after = with_column(WITHIN, "city", pa.array(["1", "x", "3"]))
+    result = tolerate(store, after, before=before, schema=schema)
+    assert not result
+    assert (result.unfit_columns, result.changed_columns) == (("city",), ())
+    assert result.diff is not None
+    assert result.diff.rows_within_tolerance == 1
+    # Also when it is the one with the tolerance.
+    limits = {"city": Tolerance(absolute=1)}
+    again = verify(after, "orders", key="id", tolerances=limits, directory=store)
+    assert (again.unfit_columns, again.changed_columns) == (("city",), ("amount",))
+
+
+def test_rows_tell_what_absent_column_fingerprints_do_not(store: Path) -> None:
+    result = tolerate(store, BEYOND, column_fingerprints=False)
+    assert result.findings == (breaking("changed", column="amount"),)
+    copy = store / "frozen" / "orders.parquet"
+    copy.unlink()
+    again = verify(BEYOND, "orders", key="id", tolerances=LIMITS, directory=store)
+    unapplied(again)
+    assert again.findings[0] == breaking("unattributed")
+
+
+def test_neither_text_nor_repr_holds_a_key_or_a_value(store: Path) -> None:
+    before = pa.table({"id": ["k-7731", "k-2"], "amount": [5150.0, 1.0]})
+    after = pa.table({"id": ["k-7731", "k-2"], "amount": [5177.0, 1.05]})
+    compared = tolerate(store, after, before=before)
+    repeated = with_column(after, "id", pa.array(["k-7731", "k-7731"]))
+    given: Any = {"key": "id", "tolerances": LIMITS, "directory": store}
+    unmatched = verify(repeated, "orders", **given)
+    (store / "frozen" / "orders.parquet").unlink()
+    for result in (compared, unmatched, verify(after, "orders", **given)):
+        assert not result
+        for text in (str(result), repr(result)):
+            assert not any(cell in text for cell in ("k-7731", "5150", "5177"))
 
 
 # --- Without pandas -----------------------------------------------------------------------------

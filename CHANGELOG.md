@@ -53,5 +53,11 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   by flags such as `--key`. Rows that differ exit with 1. `thaw`
   [returns the table of a frozen copy](docs/user-guide.md#read-a-frozen-copy), and the user guide shows how
   to [keep one state per period](docs/user-guide.md#keeping-one-state-per-period).
+- Phase 5, Deathbringer Saurfang: `verify` takes a `key` and `tolerances`, and `icecrown verify` applies those
+  that `icecrown.toml` declares. When the content differs, the rows of the frozen copy decide, and a table
+  whose values moved only [within the tolerances](docs/user-guide.md#tolerances-in-verify) matches.
+  `VerifyResult.diff` holds the `TableDiff`. Without a copy or a key that can be used it is drift, and a
+  finding of the new kind `tolerances_unapplied` says why. `icecrown freeze` and `icecrown accept` warn when
+  the file declares tolerances without `frozen_copy = true`.
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main

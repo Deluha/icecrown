@@ -375,7 +375,7 @@ def refused(store: Path, captured: Capture) -> str:
         read_copy(store, captured.soul)
     message = str(caught.value)
     assert str(frozen_path(store, "orders")) in message
-    assert "reeze the snapshot again with a copy" in message
+    assert "accept the snapshot again with a frozen copy" in message
     return message
 
 
