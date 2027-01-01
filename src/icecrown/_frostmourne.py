@@ -156,7 +156,7 @@ class Frostmourne:
         except (IcecrownError, OSError) as err:
             # pytest prints the arguments of the frames that it shows, and those of an inner one
             # can hold the values of the table. So the test has to be the last. Any other error is
-            # a bug in Icecrown, whose report needs the inner frames.
+            # unexpected, such as a bug in Icecrown, and its report needs the inner frames.
             raise err.with_traceback(None) from None
 
     def _use(self, name: str | None) -> str:

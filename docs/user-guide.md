@@ -866,12 +866,13 @@ record one name, the last baseline written is kept, and the output warns of it. 
 baseline and the copy can then come from different workers, and not belong together. Fix the tests and record
 the name again. A worker that replaces a crashed one counts as another worker.
 
-**Values in the output.** The report of a drift and the errors of Icecrown hold no value of the table, apart
-from the [largest move](#tolerances-in-verify), and pytest shows the line of the test, not the code inside
-`verify`. An unexpected error, a bug in Icecrown, does show the code inside, and its arguments and text can
-hold values. And pytest prints the arguments of a failing test, as for any test, and so the start of a table
-that is one, such as a fixture. To keep arguments out of the log, run pytest with `--tb=short`, and without
-`--showlocals`. The text of an unexpected error still shows.
+**Values in the output.** The report of a drift and the errors of Icecrown hold no value of the table,
+apart from the [largest move](#tolerances-in-verify), and pytest shows the line of the test, not the code
+inside `verify`. An unexpected error does show the code inside, and its arguments and text can hold
+values: a bug in Icecrown, or a timeout that stops the test there. And pytest prints the arguments of a
+failing test, as for any test, and so the start of a table that is one, such as a fixture. To keep
+arguments out of the log, run pytest with `--tb=short`, and without `--showlocals`. The text of an
+unexpected error still shows.
 
 **Turn it off.** pytest loads the plugin, and with it pyarrow, in every run of the environment. The flag
 `-p no:icecrown` turns it off.
