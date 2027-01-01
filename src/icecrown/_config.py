@@ -10,7 +10,7 @@ import re
 import tomllib
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields
-from decimal import Decimal
+from decimal import Context, Decimal
 from typing import TYPE_CHECKING, Any
 
 import pyarrow as pa
@@ -106,6 +106,14 @@ def load_config(path: Path) -> Config:
     )
 
 
+def _number(text: str) -> Decimal:
+    """Return a number digit by digit as it is written, or NaN for an exponent that is too large.
+
+    The NaN is refused where the number is used, with its place in the file.
+    """
+    return Decimal(text, Context(traps=[]))
+
+
 def _read_toml(path: Path) -> dict[str, object]:
     try:
         content = path.read_bytes()
@@ -125,11 +133,10 @@ def _read_toml(path: Path) -> dict[str, object]:
     try:
         return tomllib.loads(
             content.decode("utf-8-sig"),  # some editors write a mark
-            parse_float=Decimal,  # a tolerance is the number that is written, digit by digit
+            parse_float=_number,
         )
-    except (ArithmeticError, RecursionError, ValueError) as err:
-        # The first from an exponent too large for a Decimal, the second from a file nested too
-        # deeply.
+    except (RecursionError, ValueError) as err:
+        # The first comes from a file that is nested too deeply.
         position = _POSITION.search(str(err))
     # Outside the handler, and with the position alone: the text of the error, which it would keep
     # as its context, can quote the file, and a URL may have been pasted there.

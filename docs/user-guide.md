@@ -353,8 +353,9 @@ checked against the baseline each time, and a copy that is missing, damaged or o
 
 - a change that the declared `rounding` hides;
 - a NaN in the place of a null while `nan_is_null` is on;
+- a -0.0 in the place of a 0.0;
 - another order of the rows unless `row_order` is on;
-- another time zone or storage type of the same values.
+- another time zone, decimal scale or storage type of the same values.
 
 A copy does not keep that a column is NOT NULL, or the metadata of the columns and the table. Some types
 come back as [another one](reference/store-format.md#frozen-copy) with the same values, such as a
@@ -653,9 +654,8 @@ diff: different. 1 row added, 1 row removed, 2 rows changed. 120 rows before, 12
 The copy is there when the file declared `frozen_copy = true` at the last `icecrown freeze` or
 `icecrown accept`. Without it the command exits with 2, and there is nothing to compare the rows with:
 `icecrown verify NAME` tells only whether the data matches, and which columns changed unless
-`column_fingerprints` is off. As
-[`.gitignore`](#what-to-commit) keeps the copy out of version control, a clone or a CI job does not have it
-either.
+`column_fingerprints` is off. As [`.gitignore`](#what-to-commit) keeps the copy out of version control, a
+clone or a CI job does not have it either.
 
 `icecrown diff BEFORE AFTER` needs neither a snapshot nor `icecrown.toml`, which it does not read: relative
 paths start at the working directory, and a database takes its URL from `ICECROWN_DB_URL`. Flags take the

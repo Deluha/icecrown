@@ -268,7 +268,8 @@ def test_a_tolerance_keeps_every_digit_that_is_written(tmp_path: Path) -> None:
 
 def test_a_number_too_large_for_a_decimal_is_refused(tmp_path: Path) -> None:
     text = f"{KEYED}tolerances = {{ amount = {{ absolute = 1e99999999999999999999 }} }}"
-    assert refusal(tmp_path, text).startswith("The file is not valid TOML")
+    place = "snapshots.orders.tolerances.amount: "
+    assert refusal(tmp_path, text).startswith(f"{place}The absolute tolerance is not finite")
 
 
 def test_a_database_may_name_its_variable_or_not(tmp_path: Path) -> None:

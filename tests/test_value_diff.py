@@ -275,7 +275,8 @@ def test_decimals_are_compared_exactly() -> None:
     for tenth in (0.1, Decimal("0.1")):
         assert changed_ids(compare(before, after, absolute=tenth)) == [0]
         assert changed_ids(compare(before, after, relative=tenth)) == [0]
-    # The float 0.3 is a little less than three tenths, and the float 0.1 a little more than one.
+    # The float 0.3 is a little less than three tenths, and the float 0.1 a little more than one
+    # tenth.
     assert compare(table([Decimal("1.0")]), table([Decimal("1.3")]), absolute=0.3)
     wide = 10**75
     before = table([Decimal(wide)], pa.decimal256(76, 0))

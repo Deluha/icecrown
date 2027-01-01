@@ -28,6 +28,7 @@ from icecrown._soul import Capture, CaptureOptions, capture
 from icecrown._store import baseline_path, frozen_path
 from icecrown._types import LogicalType, logical_type
 from strategies import samples
+from test_sources import write_int96
 from test_store import tree
 from test_types import TYPE_PAIRS, make, sample
 
@@ -563,6 +564,16 @@ def test_what_the_check_of_a_copy_cannot_notice(store: Path) -> None:
         thaw("orders", directory=store)
 
 
+def test_the_check_of_a_copy_cannot_notice_another_zero_or_scale(store: Path) -> None:
+    table = pa.table({"x": [0.0], "price": pa.array([Decimal("1.5")], pa.decimal128(5, 1))})
+    freeze(table, "orders", frozen_copy=True, directory=store)
+    rewrite(store, replaced("x", [[-0.0]]))
+    rewrite(store, replaced("price", pa.array([Decimal("1.50")], pa.decimal128(5, 2))))
+    assert str(thaw("orders", directory=store).to_pylist()) == (
+        "[{'x': -0.0, 'price': Decimal('1.50')}]"
+    )
+
+
 @pytest.mark.parametrize("row_order", [False, True])
 def test_only_a_baseline_with_the_row_order_notices_another_one(
     store: Path, row_order: bool
@@ -573,7 +584,7 @@ def test_only_a_baseline_with_the_row_order_notices_another_one(
     accept(ORDERS, "orders", directory=store)
     frozen_path(store, "orders").write_bytes(other)
     if row_order:
-        with pytest.raises(FrozenCopyError, match="orders"):
+        with pytest.raises(FrozenCopyError, match=CONTENT):
             thaw("orders", directory=store)
     else:
         assert thaw("orders", directory=store)["id"].to_pylist() == [3, 3, 2, 1]
@@ -652,9 +663,13 @@ assert "pandas" not in sys.modules
 """
 
 
-def test_a_file_is_read_without_a_pre_buffer(store: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_file_is_read_without_a_pre_buffer(
+    store: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # It would hold the raw bytes of the file beside the table, which no result shows.
     freeze(ORDERS, "orders", frozen_copy=True, directory=store)
+    legacy = tmp_path / "legacy.parquet"
+    write_int96(legacy, [(0, 0)])
     opened: list[object] = []
     original = pq.ParquetFile
 
@@ -666,6 +681,8 @@ def test_a_file_is_read_without_a_pre_buffer(store: Path, monkeypatch: pytest.Mo
     thaw("orders", directory=store)
     verify(frozen_path(store, "orders"), "orders", directory=store)
     assert opened == [False, False]
+    freeze(legacy, "legacy", directory=store)  # INT96 is read a second time, in seconds
+    assert opened == [False] * 4
 
 
 def test_thawing_needs_no_pandas(store: Path) -> None:
