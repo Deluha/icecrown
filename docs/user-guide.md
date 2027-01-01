@@ -839,7 +839,9 @@ its end, and its last line says so.
 [all snapshots](#all-snapshots-at-once). In Markdown it starts with a summary. A cut at the end leaves its
 heading with the counts in place, and its table too unless there are hundreds of snapshots. The part of each
 snapshot follows, and that of an error has the exit code and the message. A message of more than 300
-characters loses its middle there; standard error and the JSON report have all of it:
+characters loses its middle there; standard error and the JSON report have all of it.
+
+An example of the summary:
 
 ```markdown
 ### 3 snapshots: 1 match, 1 drift, 1 error

@@ -36,7 +36,7 @@ def as_markdown(reports: Sequence[Report], *, values: bool) -> str:
     """Return the Markdown form of reports, one after the other, in at most 60,000 characters.
 
     A summary of more than one comes first, so that the cut of a long report never hides that one
-    drifted. Only the table of hundreds of snapshots can lose rows itself.
+    drifted. With hundreds of snapshots, the table of the summary can lose rows too.
 
     Args:
         reports: The reports.
