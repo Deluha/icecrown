@@ -713,14 +713,17 @@ All of them but `--version` take these flags, after the name of the command:
 
 - `--config PATH` names the configuration file. The default is `icecrown.toml` in the working directory.
   `diff` refuses it with two references.
-- `--quiet`, or `-q`, writes nothing but errors, so drift shows in the exit code alone.
+- `--quiet`, or `-q`, prints nothing but errors, so drift shows in the exit code alone.
 - `--strict`, of `diff` only, makes a warning exit with 1 too.
+- `--format`, `--output` and `--show-values`, of `verify` and `diff` only, say how and where the
+  [report](#reports) is written.
 
 There is no flag for a URL or a query, because both would end up in the history of the shell and in CI logs.
 An error of the command shows `(a URL, not shown)` in place of anything that looks like a URL, also when it
 is the name of a column.
 Reports go to standard output and errors to standard error. An interactive terminal also shows a banner of
-one line, unless `NO_COLOR` is set. `python -m icecrown` is the same command.
+one line, unless `NO_COLOR` is set or the report there is Markdown or JSON. `python -m icecrown` is the same
+command.
 
 ### Diff from the command line
 
@@ -776,13 +779,72 @@ schema: compatible. 1 warning.
 Keep the two references next to each other, and put every flag before or after both: a flag between them can
 be a usage error.
 
+### Reports
+
+`icecrown verify` and every form of `icecrown diff` take three more flags:
+
+| Flag | Does |
+|---|---|
+| `--format {console,markdown,json}` | Chooses the form of the report: the text of the examples above, which is the default, Markdown for a pull request, or [JSON](reference/json-report.md) for a program |
+| `--output PATH` | Writes the report in that form to a file, and the console report to standard output |
+| `--show-values` | Shows keys and cell values in the report, in every form |
+
+```console
+$ icecrown verify orders --format markdown
+### `orders` verify: drift
+
+1 row added, 1 row removed, 2 rows changed. 120 rows before, 120 rows after.
+
+| Column | Rows changed | Largest move |
+|---|---:|---:|
+| `amount` | 2 | 4.5 |
+| `status` | 1 |  |
+
+- within tolerance: 1 row
+```
+
+Every name and value that comes from the data is a code span, so none of it can become a link, a mention or
+HTML. A Markdown report has at most 60,000 characters, to fit into a comment on GitHub; a longer one loses
+its end, and its last line says so.
+
+**The file.** With `--output`, one run fills both the log and the file:
+
+- The file is replaced, not appended to. Its folder must exist, and a relative path starts at the working
+  directory, also with `--config`.
+- A run that ends in an error writes no report and leaves an older file as it is, so look at the
+  [exit code](#exit-codes) before you use the file.
+- `--quiet` silences standard output. The file is still written.
+
+**Values.** Without `--show-values`, no form holds a key or a cell value, but each has the size of the largest
+move, which can [give a value away](#compare-rows). With it, the console and the Markdown report show the three
+largest moves of each column that they name, and at most ten keys each of the added and of the removed rows.
+JSON [holds more](reference/json-report.md#bounds).
+
+```console
+$ icecrown verify orders --show-values
+orders: drift. 1 row added, 1 row removed, 2 rows changed. 120 rows before, 120 rows after.
+  changed amount: 2 rows, largest move 4.5
+    order_id=17: 9.25 -> 13.75
+    order_id=42: 15.5 -> 16.0
+  changed status: 1 row
+    order_id=42: "paid" -> "refunded"
+  within tolerance: 1 row
+  rows added: order_id=1001
+  rows removed: order_id=120
+```
+
+- **Without a comparison of rows by a key** there is no value to show. `diff` needs a key for that, and
+  `verify` [tolerances](#tolerances-in-verify). With `--schema` the flag is a usage error.
+- **Everybody who can read the log or the comment** can read the values in it. With `--output` they are in
+  the console report too: add `--quiet` to keep them out of the log.
+
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | The data matches, or the command did what it was asked to |
 | 1 | Drift, also when `verify` could not apply the declared tolerances; in `diff`, a row that differs beyond the tolerances or a breaking change, or with `--strict` also a warning |
-| 2 | A mistake in the arguments, in `icecrown.toml` or in an option, an environment variable that is not set, a missing extra or database driver, a baseline that cannot be used, in `diff` a frozen copy that is missing or cannot be used, or a file that the system refuses to read or write, such as one in the store folder |
+| 2 | A mistake in the arguments, in `icecrown.toml` or in an option, an environment variable that is not set, a missing extra or database driver, a baseline that cannot be used, in `diff` a frozen copy that is missing or cannot be used, or a file that the system refuses to read or write, such as one in the store folder or the [report](#reports) |
 | 3 | The snapshot has no baseline |
 | 4 | The source cannot be read, or holds data that cannot be fingerprinted |
 | 5 | An unexpected internal error. Its text is not shown, because it can hold a value; please report it |
@@ -879,7 +941,8 @@ unexpected error still shows.
 
 ### In GitHub Actions
 
-This workflow verifies two snapshots on each pull request and writes the reports to the summary of the job:
+This workflow verifies two snapshots on each pull request and writes the [reports](#reports) to the summary of
+the job:
 
 ```yaml
 name: Snapshots
@@ -902,20 +965,20 @@ jobs:
       - run: pip install icecrown
       - run: python build_exports.py  # the step that builds your data
       - name: Verify the snapshots
-        shell: bash
         run: |
           icecrown --version
           code=0
-          echo '```text' >> "$GITHUB_STEP_SUMMARY"
           for name in orders ledger; do
-            icecrown verify "$name" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || code=1
+            icecrown verify "$name" --format markdown >> "$GITHUB_STEP_SUMMARY" || code=$?
           done
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
           exit "$code"
 ```
 
-- **`shell: bash` is needed.** It makes a pipe fail when `icecrown` does. Without it the exit code is that of
-  `tee`, and drift passes.
+- **Every snapshot is verified**, also after one that failed. The step then exits with the code of the last
+  one that did. An error, such as a missing baseline, is in the log of the step and not in the summary.
+- **`>>` appends**, where `--output` would leave only the last report. For a single snapshot use
+  `icecrown verify orders --format markdown --output "$GITHUB_STEP_SUMMARY"`, which shows the report in the log
+  too. Each step has a summary file of its own, so this removes nothing that another step wrote.
 - **The token can only read.** Nothing in the job writes to the repository, so a baseline changes only in a
   commit that somebody makes after `icecrown accept`.
 - **Pull requests from forks** work for snapshots of files and of data that the run builds. GitHub passes no

@@ -1,11 +1,12 @@
 # JSON report
 
-Version 1. This page defines the JSON form of the results of `verify`, `diff` and a schema diff. It is for
+Version 1. This page defines the JSON form of the results of `verify`, `diff` and a schema diff, which
+`icecrown verify` and `icecrown diff` write with [`--format json`](../user-guide.md#reports). It is for
 programs; the [compatibility rule](#compatibility) says what one can rely on.
 
 The report is one object in ASCII: any other character is written as an escape such as `\u00e9`. Every
 field below is always there, and null where the tables say so. No field holds a row hash, and one that holds
-a cell value is null unless the report was asked to show values.
+a cell value is null unless the report was asked to show values, with `--show-values`.
 
 ## Example
 

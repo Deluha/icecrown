@@ -1,4 +1,4 @@
-"""The flags of `icecrown diff` for the rows: how their values are read, and where they belong."""
+"""The flags of `icecrown diff`: how those for the rows are read, and which go together."""
 
 from __future__ import annotations
 
@@ -91,6 +91,8 @@ def misplaced(args: argparse.Namespace, *, config_given: bool) -> str | None:
         return f"{given}: only for two references; for a snapshot, icecrown.toml declares these"
     if given and args.schema:
         return f"{given}: not with --schema, which compares no rows"
+    if args.show_values and args.schema:
+        return "--show-values: not with --schema, which reads no values to show"
     return None
 
 

@@ -19,7 +19,7 @@ through [the verify command](qa-and-ci.md#verify).
 - Plain text. Colour and the codename banner appear only on an interactive terminal; logs, CI output
   and `--quiet` runs stay plain.
 - Row hashes are never printed. Cell values appear only where the report rules allow
-  (Phase 6: `--show-values`).
+  (`--show-values`).
 - Output is bounded: a summary first, then at most a fixed number of detail lines with a count of
   the rest.
 

@@ -16,8 +16,17 @@ from icecrown._arguments import (
     relative_tolerance,
     row_options,
 )
-from icecrown._command import GATE, ExitCode, explain, run_diff, run_gate, run_status
-from icecrown._messages import banner, fail, printable, say, show, without_urls
+from icecrown._command import (
+    FORMS,
+    GATE,
+    ExitCode,
+    deliver,
+    explain,
+    run_diff,
+    run_gate,
+    run_status,
+)
+from icecrown._messages import banner, fail, printable, show, without_urls
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -57,7 +66,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     """
     try:
         args = _parse(argv)
-        if not args.quiet:
+        # A program may read the other forms.
+        if not args.quiet and (args.format == "console" or args.output is not None):
             banner(__version__)
         if args.command == "status":
             outcome = run_status(args.config)
@@ -66,8 +76,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             outcome = run_diff(args.config, args.before, args.after, rows, strict=args.strict)
         else:
             outcome = run_gate(args.command, args.config, args.name)
-        if not args.quiet:
-            say(*outcome.lines)
+        deliver(outcome, args.format, args.output, values=args.show_values, quiet=args.quiet)
     except KeyboardInterrupt:
         return ExitCode.INTERRUPTED
     except Exception as err:  # noqa: BLE001  # Python would exit with 1, which means drift
@@ -94,6 +103,8 @@ def _parser() -> argparse.ArgumentParser:
         prog="icecrown", description="Snapshot testing for tabular data.", allow_abbrev=False
     )
     parser.add_argument("--version", action="version", version=f"icecrown {__version__}")
+    # For the commands without a report, which do not have these flags.
+    parser.set_defaults(format="console", output=None, show_values=False)
     commands = parser.add_subparsers(dest="command", metavar="COMMAND", required=True)
     for name, text in _HELP.items():
         command = commands.add_parser(name, help=text, description=text, allow_abbrev=False)
@@ -102,6 +113,8 @@ def _parser() -> argparse.ArgumentParser:
         if name == "diff":
             _add_diff_arguments(command)
             _add_row_arguments(command)
+        if name in {"verify", "diff"}:
+            _add_report_arguments(command)
         command.add_argument(
             "--config",
             type=Path,
@@ -109,7 +122,7 @@ def _parser() -> argparse.ArgumentParser:
             metavar="PATH",
             help="the file that declares the snapshots (default: %(default)s)",
         )
-        command.add_argument("-q", "--quiet", action="store_true", help="write only errors")
+        command.add_argument("-q", "--quiet", action="store_true", help="print only errors")
     return parser
 
 
@@ -147,6 +160,24 @@ def _add_row_arguments(command: argparse.ArgumentParser) -> None:
     ):
         rows.add_argument(flag, action=ByColumn, type=read, metavar=f"COLUMN={value}", help=text)
     rows.add_argument("--nan-is-value", action="store_true", help="tell a NaN from a null")
+
+
+def _add_report_arguments(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--format",
+        choices=tuple(FORMS),
+        default="console",
+        help="the form of the report (default: %(default)s)",
+    )
+    command.add_argument(
+        "--output",
+        type=Path,
+        metavar="PATH",
+        help="write the report to a file, and the console report to the terminal",
+    )
+    command.add_argument(
+        "--show-values", action="store_true", help="show keys and cell values in the report"
+    )
 
 
 if __name__ == "__main__":

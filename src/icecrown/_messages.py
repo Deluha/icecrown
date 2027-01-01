@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
 
 MOST_ITEMS = 10
 _LONGEST_ITEM = 300  # more than a note about a column with a name of a usual length
@@ -27,7 +27,7 @@ def say(*lines: str) -> None:
     Raises:
         OSError: If the output cannot be written, apart from a closed pipe.
     """
-    _write_output("".join(f"{printable(line)}\n" for line in lines))
+    _write_output(as_text(lines))
 
 
 def fail(message: str) -> None:
@@ -51,6 +51,11 @@ def banner(version: str) -> None:
     """Write the banner, on an interactive terminal that does not ask for plain output."""
     if sys.stdout is not None and sys.stdout.isatty() and not os.environ.get("NO_COLOR"):
         say(f"Project Icecrown {version} - Gunship Battle")
+
+
+def as_text(lines: Iterable[str]) -> str:
+    """Return lines as one text, each ended and with its unprintable characters escaped."""
+    return "".join(f"{printable(line)}\n" for line in lines)
 
 
 def printable(line: str) -> str:
