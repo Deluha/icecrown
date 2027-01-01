@@ -60,6 +60,7 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   finding of the new kind `tolerances_unapplied` says why. `icecrown freeze` and `icecrown accept` warn when
   the file declares tolerances without `frozen_copy = true`. `icecrown accept` says
   [what moved](docs/user-guide.md#accept-a-change) from the earlier baseline to the new one, and
-  `icecrown status` says when a snapshot lacks the frozen copy that it needs.
+  `icecrown status` says when a snapshot lacks the frozen copy that it needs. The user guide shows how to
+  [verify in GitHub Actions](docs/user-guide.md#in-github-actions).
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main

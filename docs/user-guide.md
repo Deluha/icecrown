@@ -790,6 +790,65 @@ icecrown --version || exit 5
 icecrown verify orders
 ```
 
+### In GitHub Actions
+
+This workflow verifies two snapshots on each pull request and writes the reports to the summary of the job:
+
+```yaml
+name: Snapshots
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install icecrown
+      - run: python build_exports.py  # the step that builds your data
+      - name: Verify the snapshots
+        shell: bash
+        run: |
+          icecrown --version
+          code=0
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          for name in orders ledger; do
+            icecrown verify "$name" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || code=1
+          done
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+```
+
+- **`shell: bash` is needed.** It makes a pipe fail when `icecrown` does. Without it the exit code is that of
+  `tee`, and drift passes.
+- **The token can only read.** Nothing in the job writes to the repository, so a baseline changes only in a
+  commit that somebody makes after `icecrown accept`.
+- **Pull requests from forks** work for snapshots of files and of data that the run builds. GitHub passes no
+  secrets to them, so a snapshot of a [database](#databases) cannot run there. Do not switch to
+  `pull_request_target` to reach the secret: the job checks out and runs the code of the fork, which could
+  then read it.
+- **Tolerances** need the [frozen copy](#tolerances-in-verify) in the checkout.
+- **Pin the actions** to a commit if your repository asks for it. The tags above can move.
+
+On a database, give the step that verifies the URL from a secret, and only on branches of your own
+repository:
+
+```yaml
+      - name: Verify the snapshot of the database
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          ICECROWN_DB_URL: ${{ secrets.ICECROWN_DB_URL }}
+        run: icecrown verify monthly
+```
+
 ### DataFrames
 
 A DataFrame and an Arrow table with the same data and types have the same fingerprints. pandas has no
