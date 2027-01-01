@@ -375,7 +375,7 @@ def refused(store: Path, captured: Capture) -> str:
         read_copy(store, captured.soul)
     message = str(caught.value)
     assert str(frozen_path(store, "orders")) in message
-    assert "Restore the file. Accepting with a frozen copy makes the current data" in message
+    assert "Restore it. Accepting with a copy makes the current data" in message
     return message
 
 
@@ -441,7 +441,7 @@ def rehashed(change: Callable[[pa.ChunkedArray], object]) -> Callable[[pa.Table]
 COLUMNS = "it has other columns"
 CONTENT = "it has other values"
 HASHES = "its row hashes are wrong"
-UNFIT = "its values do not fit the schema"
+UNFIT = "it does not fit the schema"
 
 
 @pytest.mark.parametrize(

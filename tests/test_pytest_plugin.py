@@ -234,13 +234,16 @@ def test_accept_refuses_what_a_later_verify_would_refuse(
         ("frostmourne.verify(pay.table(), 'pay', rounding={'gone': 1})", ["--icecrown-accept"]),
         ("frostmourne.verify(pay.frame(), 'pay')", ["--icecrown-accept"]),
         ("frostmourne.verify(pay.frame(), 'pay')", []),
+        ("frostmourne.verify(pay.table(), 'folder')", ["--icecrown-accept"]),
+        ("frostmourne.verify(pay.table(), 'folder')", []),
     ],
-    ids=["csv", "rounding", "index", "index-verify"],
+    ids=["csv", "rounding", "index", "index-verify", "folder", "folder-verify"],
 )
 def test_an_error_shows_the_test_and_no_value_of_the_table(
     pytester: pytest.Pytester, store: Path, line: str, flags: list[str]
 ) -> None:
     freeze(store, "pay")
+    (store / "snapshots" / "folder.json").mkdir()
     (pytester.path / "pay.csv").write_text("name,salary\nalice,31337\nbob,n/a\n")
     pytester.makepyfile(
         pay="""
@@ -257,19 +260,24 @@ def test_an_error_shows_the_test_and_no_value_of_the_table(
         """
     )
     write_test(pytester, "import pay", line)
-    result = run(pytester, *flags)
+    result = run(pytester, "--tb=long", *flags)
     result.assert_outcomes(failed=1)
     assert f">       {line}" in result.stdout.lines
-    result.stdout.fnmatch_lines(["E *icecrown.*Error: *"])
+    # The system has an error of its own for a folder in the place of a file.
+    result.stdout.fnmatch_lines(["E *Error: *" if "folder" in line else "E *icecrown.*Error: *"])
     for value in ("alice", "31337", "n/a"):
         assert value not in result.stdout.str()
-    result.stdout.no_fnmatch_line("*_frostmourne.py*")
+    result.stdout.no_fnmatch_line("*icecrown?_*.py:*")
     result.stdout.no_fnmatch_line("*exception was the direct cause*")
 
 
-@pytest.mark.parametrize("copied", [True, False])
+@pytest.mark.parametrize(
+    ("copied", "parallel"),
+    [(True, False), (False, False), (False, True)],
+    ids=["copied", "uncopied", "uncopied-parallel"],
+)
 def test_accept_warns_of_tolerances_without_a_frozen_copy(
-    pytester: pytest.Pytester, *, copied: bool
+    pytester: pytest.Pytester, *, copied: bool, parallel: bool
 ) -> None:
     write_test(
         pytester,
@@ -278,7 +286,10 @@ def test_accept_warns_of_tolerances_without_a_frozen_copy(
         f"given = {{'key': 'id', 'tolerances': limits, 'frozen_copy': {copied}}}",
         "frostmourne.verify(table, 'orders', **given)",
     )
-    result = run(pytester, "--icecrown-accept")
+    if parallel:
+        result = pytester.runpytest_subprocess("-n1", *XDIST)
+    else:
+        result = run(pytester, "--icecrown-accept")
     result.assert_outcomes(passed=1)
     if copied:
         result.stdout.no_fnmatch_line("warning:*")
@@ -415,6 +426,24 @@ def test_parallel_workers_report_once(pytester: pytest.Pytester, store: Path) ->
     )
     assert result.stdout.str().count("recorded baselines") == 1
     result.stdout.no_fnmatch_line("warning:*")
+
+
+def test_a_worker_verifies_a_name_that_it_recorded(pytester: pytest.Pytester, store: Path) -> None:
+    pytester.makepyfile(
+        test_orders="""
+        import pyarrow as pa
+        import pytest
+
+        @pytest.mark.parametrize("rows", [2, 1])
+        def test_shared(frostmourne, rows):
+            frostmourne.verify(pa.table({"amount": [1] * rows}), "orders")
+        """
+    )
+    result = pytester.runpytest_subprocess("-n1", *XDIST)
+    result.assert_outcomes(passed=1, failed=1)
+    result.stdout.fnmatch_lines(["E *orders: drift. 1 row, 2 in the baseline.", NEW, "  orders"])
+    result.stdout.no_fnmatch_line("warning:*")
+    assert read_baseline(store, "orders").row_count == 2
 
 
 def test_a_name_that_two_workers_recorded_gives_a_warning(

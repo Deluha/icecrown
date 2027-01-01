@@ -278,6 +278,7 @@ def accept(  # noqa: PLR0913  # the capture options, by keyword
         FrozenCopyError: If a frozen copy is kept or asked for and cannot hold a column.
     """
     folder = Path(directory)
+    baseline = read_baseline(folder, name)  # first, as a missing one matters more than an option
     return record(
         table,
         name,
@@ -289,7 +290,7 @@ def accept(  # noqa: PLR0913  # the capture options, by keyword
             nan_is_null=nan_is_null,
             index=index,
         ),
-        earlier=read_baseline(folder, name),
+        earlier=baseline,
         column_fingerprints=column_fingerprints,
         frozen_copy=frozen_copy,
         url_env=url_env,

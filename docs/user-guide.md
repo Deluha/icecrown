@@ -856,19 +856,22 @@ whole suite: a test that was skipped, left out or not reached, or that crashed i
 baseline. The flag deletes nothing and does not change the exit code. With `--collect-only` there is no list.
 
 **Parallel runs.** Both flags work with pytest-xdist, and the output has one report for all workers. Each test
-reports on its own, so a crash, Ctrl+C or `pytest.exit` loses at most the tests that were running. A baseline
-that such a test had recorded is on disk, but not in the report: look at the difference in version control.
+reports on its own, so a crash, `pytest.exit` or Ctrl+C in a terminal loses at most the tests that were
+running. A signal sent to the main process alone can lose more. A baseline that a lost test had recorded is on
+disk, but not in the report: look at the difference in version control.
 
 Workers do not know what another one has recorded, so with `--icecrown-accept`, tests that share a name belong
 in one worker: give them the same `xdist_group` mark and run with `--dist loadgroup`. When several workers did
-record one name, the last one written is kept, and the output warns of it. A worker that replaces a crashed
-one counts as another worker.
+record one name, the last baseline written is kept, and the output warns of it. With a frozen copy, the
+baseline and the copy can then come from different workers, and not belong together. Fix the tests and record
+the name again. A worker that replaces a crashed one counts as another worker.
 
 **Values in the output.** The report of a drift and the errors of Icecrown hold no value of the table, apart
 from the [largest move](#tolerances-in-verify), and pytest shows the line of the test, not the code inside
-`verify`. But pytest prints the arguments of a failing test, as for any test, and so the start of a table that
-is one, such as a fixture. Where the log must hold no data, run pytest with `--tb=short`, and without
-`--showlocals`.
+`verify`. An unexpected error, a bug in Icecrown, does show the code inside, and its arguments and text can
+hold values. And pytest prints the arguments of a failing test, as for any test, and so the start of a table
+that is one, such as a fixture. To keep arguments out of the log, run pytest with `--tb=short`, and without
+`--showlocals`. The text of an unexpected error still shows.
 
 **Turn it off.** pytest loads the plugin, and with it pyarrow, in every run of the environment. The flag
 `-p no:icecrown` turns it off.

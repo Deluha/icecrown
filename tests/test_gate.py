@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -435,7 +436,7 @@ def test_an_interrupted_accept_pairs_no_baseline_with_another_copy(
         with pytest.raises(KeyboardInterrupt):
             accept(CHANGED, "orders", directory=store)
     assert read_baseline(store, "orders") == before
-    with pytest.raises(FrozenCopyError, match="does not belong to the baseline"):
+    with pytest.raises(FrozenCopyError, match="is not of this baseline"):
         read_copy(store, before)
     # The same call again completes what was interrupted.
     soul = accept(CHANGED, "orders", directory=store)
@@ -464,7 +465,7 @@ def test_an_accept_interrupted_before_it_deletes_the_copy(
             accept(CHANGED, "orders", frozen_copy=False, directory=store)
     soul = read_baseline(store, "orders")
     assert verify(CHANGED, "orders", directory=store)
-    with pytest.raises(FrozenCopyError, match="does not belong to the baseline"):
+    with pytest.raises(FrozenCopyError, match="is not of this baseline"):
         read_copy(store, soul)
     # Without the argument, the copy left behind counts as one to keep, and is made to fit.
     assert read_copy(store, accept(CHANGED, "orders", directory=store)).values.equals(CHANGED)
@@ -477,6 +478,8 @@ def test_accept_without_a_baseline_is_refused(store: Path) -> None:
     unreadable: Any = object()
     with pytest.raises(BaselineNotFoundError):
         accept(unreadable, "orders", directory=store)
+    with pytest.raises(BaselineNotFoundError):  # also when an option is wrong too
+        accept(ORDERS, "orders", schema=unreadable, directory=store)
     assert not store.exists()
 
 
@@ -1360,7 +1363,7 @@ def test_a_stale_or_damaged_copy_is_not_used(store: Path) -> None:
     copy = store / "frozen" / "orders.parquet"
     (store / "frozen" / "other.parquet").rename(copy)
     given: Any = {"key": "id", "tolerances": LIMITS, "directory": store}
-    assert "does not belong to the baseline" in unapplied(verify(WITHIN, "orders", **given))
+    assert "is not of this baseline" in unapplied(verify(WITHIN, "orders", **given))
     copy.write_bytes(b"not Parquet")
     assert "cannot be read as a Parquet file" in unapplied(verify(WITHIN, "orders", **given))
     assert verify(ORDERS, "orders", **given)
@@ -1393,17 +1396,26 @@ def moved_hashes(copy: Path) -> None:
     pq.write_table(with_column(table, "icecrown.row_hash", table[3].take([1, 0, 2])), copy)
 
 
+LONG_NAME = "tests.test_orders.test_daily"  # as long as a default name of the pytest plugin
+DAMAGED = "The frozen copy cannot be read as a Parquet file, as when it was cut off or changed."
+STALE = "The frozen copy is not of this baseline, as after a branch switch:"
+RESTORE = (
+    "Restore it. Accepting with a copy makes the current data the baseline, and helps only from "
+    "the next change."
+)
+
+
 @pytest.mark.parametrize(
     ("damage", "ids", "cause"),
     [
-        (Path.unlink, [1, 2, 3], "No frozen copy"),
-        (lambda copy: copy.write_bytes(b""), [1, 2, 3], "cannot be read"),
-        (moved_columns, [1, 2, 3], "other columns"),
-        (moved_values, [1, 2, 3], "other values"),
-        (moved_types, [1, 2, 3], "do not fit the schema"),
-        (moved_hashes, [1, 2, 3], "row hashes"),
-        (lambda _: None, [1, 2, None], "null in 1 row"),
-        (lambda _: None, [1, 2, 2], "not unique"),
+        (Path.unlink, [1, 2, 3], f'No frozen copy for snapshot "{LONG_NAME}": there is no file '),
+        (lambda copy: copy.write_bytes(b""), [1, 2, 3], f"{DAMAGED} File: "),
+        (moved_columns, [1, 2, 3], f"{STALE} it has other columns. File: "),
+        (moved_values, [1, 2, 3], f"{STALE} it has other values. File: "),
+        (moved_types, [1, 2, 3], f"{STALE} it does not fit the schema. File: "),
+        (moved_hashes, [1, 2, 3], f"{STALE} its row hashes are wrong. File: "),
+        (lambda _: None, [1, 2, None], 'The key "id" is null in 1 row of the side after'),
+        (lambda _: None, [1, 2, 2], 'The key "id" is not unique in the side after'),
     ],
     ids=["missing", "damaged", "columns", "values", "types", "hashes", "null-key", "repeated-key"],
 )
@@ -1415,14 +1427,27 @@ def test_the_report_gives_the_whole_reason(
     cause: str,
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    name = "tests.test_orders.test_daily"  # as long as a default name of the pytest plugin
-    freeze(ORDERS, name, frozen_copy=True)
-    damage(Path(f".icecrown/frozen/{name}.parquet"))
+    freeze(ORDERS, LONG_NAME, frozen_copy=True)
+    damage(Path(f".icecrown/frozen/{LONG_NAME}.parquet"))
     after = with_column(WITHIN, "id", pa.array(ids, pa.int64()))
-    result = verify(after, name, key="id", tolerances=LIMITS)
+    given: Any = {"key": "id", "tolerances": LIMITS}
+    result = verify(after, LONG_NAME, **given)
     detail = unapplied(result)
-    assert cause in detail
+    start = f"  note: the tolerances were not applied. {cause}"
     assert f"  note: {detail}" in str(result).split("\n")
+    assert f"  note: {detail}".startswith(start)
+
+    # In a longer store path, only the path may lose its middle.
+    result = verify(after, LONG_NAME, **given, directory=tmp_path / ".icecrown")
+    detail = unapplied(result)
+    assert (str(tmp_path) in detail) is (ids == [1, 2, 3])
+    end = f". {RESTORE}" if str(tmp_path) in detail else detail[-100:]
+    # Not as folders of the test, because some systems refuse a path that is this long.
+    for root in (str(tmp_path), "/home/runner/work/shop/shop", "/srv" + "/deep" * 200):
+        moved = replace(result.findings[0], detail=detail.replace(str(tmp_path), root))
+        (note,) = str(replace(result, findings=(moved,))).split("\n")[1:]
+        assert note.startswith(start)
+        assert note.endswith(end)
 
 
 @pytest.mark.parametrize("unfit", [True, False], ids=["breaking", "information"])

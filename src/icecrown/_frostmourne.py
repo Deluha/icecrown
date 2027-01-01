@@ -132,8 +132,10 @@ class Frostmourne:
         Raises:
             IcecrownError: As `icecrown.verify` does, or `icecrown.freeze` and `icecrown.accept`
                 for a baseline that is recorded; also an `OptionError` for a second table without
-                a name in one test. Its traceback starts here, so that no value of the table gets
-                into the output of pytest.
+                a name in one test.
+            OSError: If the system refuses to read or write a file of the store. Its traceback and
+                that of an `IcecrownError` start here, so that no value of the table gets into the
+                output of pytest.
         """
         __tracebackhide__ = True
         options: dict[str, Any] = {
@@ -151,9 +153,10 @@ class Frostmourne:
             if self._run.accepts and name not in self._run.recorded:
                 return self._record(table, name, given_options(**options), **limits, **kept)
             return self._verify(table, name, **options, **limits)
-        except IcecrownError as err:
-            # pytest prints the arguments of the last frame that it shows, and those of an inner
-            # one can hold the values of the table. So the test has to be the last.
+        except (IcecrownError, OSError) as err:
+            # pytest prints the arguments of the frames that it shows, and those of an inner one
+            # can hold the values of the table. So the test has to be the last. Any other error is
+            # a bug in Icecrown, whose report needs the inner frames.
             raise err.with_traceback(None) from None
 
     def _use(self, name: str | None) -> str:
@@ -260,8 +263,9 @@ def summarise(run: Run, *, unused: bool) -> list[str]:
         lines += _listed(bounded(sorted(run.uncopied)))
     if run.contested:
         lines.append(
-            "warning: more than one worker recorded these baselines, and the last one written is "
-            "kept. Give each test a name of its own, or run the tests that share one in one worker:"
+            "warning: more than one worker recorded these baselines. The last one written is kept, "
+            "but its frozen copy can come from another worker. Give each test a name of its own, "
+            "or run the tests that share one in one worker, and record these again:"
         )
         lines += _listed(bounded(sorted(run.contested)))
     return [*lines, *(_unused(run) if unused else [])]
