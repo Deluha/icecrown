@@ -125,7 +125,7 @@ Accepted as proposed (owner, 2026-11-25):
 | 1 — Frostmourne: soul capture and the Frozen Throne | Merged | [#10](https://github.com/Deluha/icecrown/pull/10) |
 | 2 — Gunship Battle: sources, the command and the basic gate | Merged | [#14](https://github.com/Deluha/icecrown/pull/14) |
 | 3 — Lord Marrowgar: findings and schema diff | Merged | [#15](https://github.com/Deluha/icecrown/pull/15) |
-| 4 — Blood Prince Council: row and value diff | In review | [#16](https://github.com/Deluha/icecrown/pull/16) |
+| 4 — Blood Prince Council: row and value diff | Merged | [#16](https://github.com/Deluha/icecrown/pull/16) |
 | 5 — Deathbringer Saurfang: the full gate | Not started | |
 | 6 — Lady Deathwhisper: reports | Not started | |
 | 7 — The Lich King: suite and release | Not started | |
@@ -719,6 +719,94 @@ Decided (owner, 2026-12-23):
   snapshot that needs a database URL cannot run there. The example says so, and says that switching to
   `pull_request_target` to reach the secret is unsafe: the example has to check out the pull request, so
   the fork's code would run with the secret.
+
+Decided (delegated, 2027-01-01): the owner delegated the open sign-offs to the session that does the work;
+these are its decisions, for the owner to review in the pull request.
+
+- **Tolerances in `verify` (commit 1).** `verify` gains two keyword arguments, `key` and `tolerances`, as
+  `diff` has them. `icecrown verify NAME` passes what `icecrown.toml` declares. One without the other is an
+  error in Python; in the file a `key` alone stays valid, because `icecrown diff` uses it.
+  - Equal fingerprints are a match, and the frozen copy is not read.
+  - When the content differs, the rows of the frozen copy decide. The gate stays stricter than `diff`: a
+    change of the schema that `diff` only warns of, such as an added column, is drift whatever the rows say,
+    and so is another order of the columns or rows where the baseline declares that order.
+  - When the rows cannot be compared, it is drift, and a note gives the reason: the copy is missing, damaged
+    or of another baseline, or the key is null or repeated in the data. None of these is an exception,
+    because the data did differ from the baseline.
+  - `VerifyResult` gains `diff`, the `TableDiff` that decided, or `None`. `changed_columns` then names only
+    the columns that moved beyond their tolerance. The baseline does not record key or tolerances, so the
+    store format does not change. Exit codes stay.
+
+  ```text
+  orders: match. 120 rows.
+    within tolerance: 3 rows
+  ```
+
+  ```text
+  orders: drift. 1 row added, 2 rows changed. 120 rows before, 121 rows after.
+    changed amount: 2 rows, largest move 4.5
+    within tolerance: 3 rows
+  ```
+
+  ```text
+  orders: drift. 120 rows, as in the baseline.
+    changed: amount
+    note: the declared tolerances were not applied, because there is no frozen copy ...
+  ```
+
+- **The warning of `freeze`.** `icecrown freeze` and `icecrown accept` add a line that starts with
+  `warning:` when the file declares tolerances without `frozen_copy = true`. The exit code stays 0. It is
+  part of the report on standard output, so `--quiet` hides it.
+- **`accept` (commit 2).** It says what moved from the earlier baseline to the new one. Values are compared
+  only when both were captured with the same options; otherwise a note names the options that changed. The
+  last line reminds the user of the commit, which is the history. An unchanged baseline says so and has no
+  such line. The Python function still returns the new `Soul`.
+
+  ```text
+  orders: accepted. 1200 rows, 3 columns. The earlier baseline had 1180 rows.
+    changed: amount
+    baseline: .icecrown/snapshots/orders.json
+    Commit the baseline file, and say in the message why the data changed.
+  ```
+
+  ```text
+  orders: accepted. 1200 rows, 3 columns. The baseline is the same as before.
+    baseline: .icecrown/snapshots/orders.json
+  ```
+
+- **`status`.** The two lines of Phase 2 stay. A snapshot that declares `frozen_copy` or `tolerances` and has
+  a baseline but no copy reads `orders: has a baseline, no frozen copy`. The exit code stays 0.
+- **The fixture (commit 3).** `frostmourne` has one method:
+
+  ```python
+  frostmourne.verify(
+      table, name=None, *, key=None, tolerances=None, schema=None, rounding=None, row_order=None,
+      column_order=None, nan_is_null=None, index=None, column_fingerprints=None, frozen_copy=None,
+      url_env=None,
+  ) -> VerifyResult
+  ```
+
+  - Drift fails the test with the text of the result, which holds no cell value. A missing baseline fails it
+    too, and the message names the flag that records one. Nothing is ever recorded without the flag.
+  - `--icecrown-accept` records the baseline of each snapshot that the run verifies, new or not. An option
+    left at `None` is the recorded one, or the default of `freeze` for a new baseline.
+    `column_fingerprints` and `frozen_copy` have an effect only then. A name that the same run has already
+    recorded is verified instead, so two tests that share a name cannot overwrite each other unnoticed.
+  - The store is `.icecrown/` in the root directory of pytest.
+  - The default name is the test id in the letters that a name may have: `tests/test_orders.py::test_daily`
+    becomes `tests.test_orders.test_daily`. When that loses something, as for capitals, parameters or a long
+    id, a short hash of the id is added, so that two tests do not share a name by accident. A test that
+    verifies two tables names at least one of them; a second default name in one test is an error.
+  - `--icecrown-unused` lists the baselines that no test of the run used, without those that `icecrown.toml`
+    declares for the command. It is asked for, and not printed by itself, because a run of some tests would
+    call most baselines unused. It changes no exit code and deletes nothing.
+  - With pytest-xdist the workers hand the names that they used and recorded to the main process, which
+    reports them once. Each file is written atomically. Tests that share a name and record it belong in one
+    worker. pytest-xdist becomes a development dependency, to test this; neither it nor pytest becomes a
+    runtime dependency.
+  - The class is `icecrown.pytest_plugin.Frostmourne`, for the annotation of a test argument. `import icecrown`
+    imports neither pytest nor the plugin.
+- **The Actions example (commit 4)** is a section of the user guide and not a workflow of this repository.
 
 ### Phase 6 — Lady Deathwhisper: reports
 
