@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, replace
 from enum import IntEnum
 from typing import TYPE_CHECKING, Any
 
@@ -18,11 +18,17 @@ from icecrown._errors import (
 )
 from icecrown._findings import Severity
 from icecrown._frozen import missing_copy
-from icecrown._gate import accept, freeze, has_column_fingerprints, verify
+from icecrown._gate import (
+    accept,
+    describe_change,
+    differing_options,
+    freeze,
+    has_column_fingerprints,
+    verify,
+)
 from icecrown._messages import bounded, counted, without_urls
 from icecrown._row_diff import diff
 from icecrown._schema_diff import diff_schema
-from icecrown._soul import CaptureOptions
 from icecrown._sources import anchor_reference
 from icecrown._store import baseline_path, frozen_path, read_baseline
 
@@ -69,7 +75,9 @@ class Outcome:
 
 
 def run_status(path: Path) -> Outcome:
-    """Say which declared snapshots have a baseline, without reading a source or a baseline.
+    """Say which declared snapshots have a baseline, and which lack the frozen copy they need.
+
+    Neither a source nor a baseline is read.
 
     Args:
         path: The path of the configuration file.
@@ -80,8 +88,13 @@ def run_status(path: Path) -> Outcome:
     config = load_config(path)
     lines = []
     for snapshot in config.snapshots:
-        exists = baseline_path(config.directory, snapshot.name).exists()
-        lines.append(f"{snapshot.name}: {'has a baseline' if exists else 'no baseline'}")
+        state = "no baseline"
+        if baseline_path(config.directory, snapshot.name).exists():
+            state = "has a baseline"
+            needs_copy = snapshot.frozen_copy or snapshot.tolerances
+            if needs_copy and not frozen_path(config.directory, snapshot.name).exists():
+                state += ", no frozen copy"
+        lines.append(f"{snapshot.name}: {state}")
     return Outcome(ExitCode.MATCH, tuple(lines) or (f"{path} declares no snapshots.",))
 
 
@@ -195,18 +208,29 @@ def explain(err: Exception) -> tuple[ExitCode, str]:
 
 
 def _freeze(config: Config, snapshot: Snapshot) -> Outcome:
-    return _record(freeze, "frozen", config, snapshot)
+    soul = _record(freeze, config, snapshot)
+    lines = (f"{soul.name}: frozen. {_size(soul)}.", *_stored(config, snapshot))
+    return Outcome(ExitCode.MATCH, lines)
 
 
 def _accept(config: Config, snapshot: Snapshot) -> Outcome:
-    _read_baseline(config, snapshot)
-    return _record(accept, "accepted", config, snapshot)
+    before = _read_baseline(config, snapshot)
+    soul = _record(accept, config, snapshot)
+    report = describe_change(before, soul, f"{soul.name}: accepted. {_size(soul)}.")
+    lines = [*report.split("\n"), *_stored(config, snapshot)]
+    if soul != before:
+        # Under other options, another fingerprint does not mean other data.
+        moved = (
+            soul.options == before.options
+            and soul.content_fingerprint != before.content_fingerprint
+        )
+        changed = "the data" if moved else "it"
+        lines.append(f"  Commit the baseline file, and say in the message why {changed} changed.")
+    return Outcome(ExitCode.MATCH, tuple(lines))
 
 
-def _record(
-    function: Callable[..., Soul], verb: str, config: Config, snapshot: Snapshot
-) -> Outcome:
-    soul = function(
+def _record(function: Callable[..., Soul], config: Config, snapshot: Snapshot) -> Soul:
+    return function(
         anchor_reference(snapshot.source, snapshot.folder),
         snapshot.name,
         **_capture_options(snapshot),
@@ -215,16 +239,22 @@ def _record(
         url_env=snapshot.url_env,
         directory=config.directory,
     )
-    size = f"{counted(soul.row_count, 'row')}, {counted(len(soul.columns), 'column')}"
-    path = baseline_path(config.directory, soul.name)
-    lines = [f"{soul.name}: {verb}. {size}.", f"  baseline: {path}"]
+
+
+def _size(soul: Soul) -> str:
+    return f"{counted(soul.row_count, 'row')}, {counted(len(soul.columns), 'column')}"
+
+
+def _stored(config: Config, snapshot: Snapshot) -> list[str]:
+    """Return the lines on where the baseline is, and on a copy that `verify` will miss."""
+    lines = [f"  baseline: {baseline_path(config.directory, snapshot.name)}"]
     if snapshot.tolerances and not snapshot.frozen_copy:
         lines.append(
             "  warning: the declared tolerances will not be applied, because icecrown verify needs "
             "a frozen copy for that. Declare frozen_copy = true in the file, and run: icecrown "
-            f"accept {soul.name}"
+            f"accept {snapshot.name}"
         )
-    return Outcome(ExitCode.MATCH, tuple(lines))
+    return lines
 
 
 def _verify(config: Config, snapshot: Snapshot) -> Outcome:
@@ -273,13 +303,7 @@ def _refuse_disagreement(snapshot: Snapshot, baseline: Soul) -> None:
     """
     given = _capture_options(snapshot)
     given["schema"] = dict(zip(snapshot.schema.names, snapshot.schema.types, strict=True))
-    declared = CaptureOptions(**given)
-    differing = [
-        option.name
-        for option in fields(CaptureOptions)
-        if option.name in given
-        and getattr(declared, option.name) != getattr(baseline.options, option.name)
-    ]
+    differing = differing_options(replace(baseline.options, **given), baseline.options)
     # Without columns, the baseline does not say.
     recorded = has_column_fingerprints(baseline)
     if baseline.columns and recorded != snapshot.column_fingerprints:

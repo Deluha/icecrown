@@ -58,6 +58,8 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   whose values moved only [within the tolerances](docs/user-guide.md#tolerances-in-verify) matches.
   `VerifyResult.diff` holds the `TableDiff`. Without a copy or a key that can be used it is drift, and a
   finding of the new kind `tolerances_unapplied` says why. `icecrown freeze` and `icecrown accept` warn when
-  the file declares tolerances without `frozen_copy = true`.
+  the file declares tolerances without `frozen_copy = true`. `icecrown accept` says
+  [what moved](docs/user-guide.md#accept-a-change) from the earlier baseline to the new one, and
+  `icecrown status` says when a snapshot lacks the frozen copy that it needs.
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main

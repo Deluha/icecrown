@@ -763,7 +763,7 @@ these are its decisions, for the owner to review in the pull request.
   such line. The Python function still returns the new `Soul`.
 
   ```text
-  orders: accepted. 1200 rows, 3 columns. The earlier baseline had 1180 rows.
+  orders: accepted. 1200 rows, 3 columns. The earlier baseline had 1200 rows.
     changed: amount
     baseline: .icecrown/snapshots/orders.json
     Commit the baseline file, and say in the message why the data changed.

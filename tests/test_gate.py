@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -34,6 +35,7 @@ from icecrown import (
     verify,
 )
 from icecrown._frozen import read_copy
+from icecrown._gate import describe_change
 from icecrown._sources import read_table
 from icecrown._store import read_baseline
 from test_store import tree
@@ -543,6 +545,175 @@ def test_a_recorded_option_for_an_absent_column_says_what_to_give(
         accept(fewer, "orders", directory=store, **{option: recorded})
     accept(fewer, "orders", directory=store, **{option: kept})
     assert verify(fewer, "orders", directory=store)
+
+
+# --- Accepting: what moved ----------------------------------------------------------------------
+
+
+def moved(
+    store: Path, before: pa.Table, after: pa.Table, given: dict[str, Any], **options: Any
+) -> list[str]:
+    """Freeze one table, accept the other with the options given, and return the report."""
+    was = freeze(before, "orders", directory=store, **options)
+    now = accept(after, "orders", directory=store, **given)
+    assert read_baseline(store, "orders") == now
+    first, *rest = describe_change(was, now, "orders: accepted.").split("\n")
+    assert first == (
+        "orders: accepted. The baseline is the same as before."
+        if was == now
+        else f"orders: accepted. The earlier baseline had {before.num_rows} rows."
+    )
+    return rest
+
+
+def test_an_equal_baseline_has_nothing_to_tell(store: Path) -> None:
+    assert moved(store, ORDERS, ORDERS, {}) == []
+
+
+AMOUNTS = pa.array([1.5, 2.25, 9.0])
+SWAPPED = pa.array([2.25, 1.5, 4.0])
+UNKNOWN = (
+    "  note: without column fingerprints in both baselines, whether and which columns changed is "
+    "unknown"
+)
+
+
+@pytest.mark.parametrize(
+    ("after", "report"),
+    [
+        (with_column(ORDERS, "amount", AMOUNTS), ["  changed: amount"]),
+        # A column fingerprint covers the number of rows.
+        (
+            ORDERS.slice(0, 2),
+            ["  changed: id, amount, city", "  note: city held nulls, and holds none now"],
+        ),
+        (ORDERS.append_column("day", AMOUNTS), ["  added: day"]),
+        (ORDERS.drop_columns(["city"]), ["  removed: city"]),
+        (
+            with_column(ORDERS, "id", pa.array([1.0, 2.0, 3.0])),
+            ["  retyped: id (was integer, now float)"],
+        ),
+        (
+            with_column(ORDERS, "amount", SWAPPED),
+            ["  note: the same values, paired differently across rows"],
+        ),
+        # What changes the baseline file and no fingerprint.
+        (
+            with_column(ORDERS, "id", pa.array([1, 2, 3], pa.int32())),
+            ["  note: id storage was int64, now int32"],
+        ),
+        (
+            ORDERS.select(["city", "id", "amount"]),
+            ["  note: the columns are in another order"],
+        ),
+    ],
+    ids=["changed", "rows", "added", "removed", "retyped", "paired", "storage", "reordered"],
+)
+def test_accepting_tells_each_difference(store: Path, after: pa.Table, report: list[str]) -> None:
+    assert moved(store, ORDERS, after, {}) == report
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "note"),
+    [
+        (
+            one([0], pa.timestamp("us", "UTC")),
+            one([0], pa.timestamp("us", "Europe/Oslo")),
+            "x time zone was UTC, now Europe/Oslo",
+        ),
+        (
+            one([Decimal("1.5")], pa.decimal128(9, 1)),
+            one([Decimal("1.5")], pa.decimal128(9, 2)),
+            "x decimal scale was 1, now 2",
+        ),
+    ],
+    ids=["time-zone", "scale"],
+)
+def test_accepting_equal_values_of_another_form(
+    store: Path, before: pa.Table, after: pa.Table, note: str
+) -> None:
+    was = freeze(before, "orders", directory=store)
+    now = accept(after, "orders", directory=store)
+    assert describe_change(was, now, "x.") == (
+        f"x. The earlier baseline had 1 row.\n  note: {note}"
+    )
+
+
+NANS = with_column(ORDERS, "amount", pa.array([1.5, float("nan"), 4.0]))
+
+
+@pytest.mark.parametrize(
+    ("table", "given", "report"),
+    [
+        (ORDERS, {"rounding": {"amount": 1}}, ["rounding"]),
+        (ORDERS, {"schema": pa.schema({"amount": pa.float32()})}, ["schema"]),
+        (ORDERS, {"row_order": True}, ["row_order"]),
+        (ORDERS, {"column_order": True}, ["column_order"]),
+        (ORDERS, {"index": False}, ["index"]),
+        # The null that the baseline no longer has was a NaN all along.
+        (NANS, {"nan_is_null": False}, ["nan_is_null"]),
+        (
+            ORDERS,
+            {"rounding": {"amount": 1}, "row_order": True, "column_fingerprints": False},
+            ["rounding", "row_order", "column_fingerprints"],
+        ),
+    ],
+    ids=lambda given: "-".join(given) if isinstance(given, list) else None,
+)
+def test_the_same_data_under_other_options_did_not_change(
+    store: Path, table: pa.Table, given: dict[str, Any], report: list[str]
+) -> None:
+    note = f"  note: changed options: {', '.join(report)}; the values were not compared"
+    assert moved(store, table, table, given) == [note]
+
+
+def test_the_schema_is_compared_under_other_options(store: Path) -> None:
+    after = with_column(ORDERS, "amount", AMOUNTS).append_column("day", AMOUNTS)
+    given = {"schema": pa.schema({"id": pa.float64()})}
+    assert moved(store, ORDERS, after, given) == [
+        "  added: day",
+        "  retyped: id (was integer, now float)",
+        "  note: changed options: schema; the values were not compared",
+    ]
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_switching_the_column_fingerprints_is_no_change_of_the_data(
+    store: Path, recorded: bool
+) -> None:
+    given: dict[str, Any] = {"column_fingerprints": not recorded}
+    switched = "  note: changed options: column_fingerprints"
+    report = moved(store, ORDERS, ORDERS, given, column_fingerprints=recorded)
+    assert report == [switched]
+    after = with_column(ORDERS, "amount", AMOUNTS)
+    was = freeze(ORDERS, "other", directory=store, column_fingerprints=recorded)
+    now = accept(after, "other", directory=store, **given)
+    assert describe_change(was, now, "").split("\n")[1:] == [UNKNOWN, switched]
+
+
+def test_without_column_fingerprints_what_moved_is_unknown(store: Path) -> None:
+    after = with_column(ORDERS, "amount", AMOUNTS)
+    assert moved(store, ORDERS, after, {}, column_fingerprints=False) == [UNKNOWN]
+
+
+def test_a_baseline_without_columns_had_no_column_fingerprints_to_switch(store: Path) -> None:
+    given = {"column_fingerprints": False}
+    assert moved(store, ORDERS.select([]), ORDERS, given) == ["  added: id, amount, city"]
+
+
+def test_what_moved_holds_no_value_and_no_hash(store: Path) -> None:
+    before = pa.table({"id": ["k-7731", "k-2"], "amount": [5150.0, 1.0]})
+    after = pa.table({"id": ["k-7732", "k-2"], "amount": [5177.0, 1.0]})
+    souls = [
+        freeze(before, "orders", directory=store),
+        accept(after, "orders", directory=store),
+        accept(after, "orders", directory=store, rounding={"amount": 7}),
+    ]
+    text = describe_change(souls[0], souls[1], "") + describe_change(souls[1], souls[2], "")
+    assert "changed: id, amount" in text
+    assert "changed options: rounding" in text
+    assert not any(cell in text for cell in ("k-7", "5150", "5177", "7"))
+    assert not re.search("[0-9a-f]{16}", text)
 
 
 # --- Verifying: the options ---------------------------------------------------------------------

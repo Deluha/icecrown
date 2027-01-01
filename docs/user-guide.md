@@ -70,6 +70,26 @@ When the new table no longer has a column that the recorded `schema` or `roundin
 and it does not replace a baseline file that cannot be read: restore that file, or delete it and freeze the
 snapshot again. When `accept` refuses anything, it writes nothing.
 
+`icecrown accept NAME` also prints what moved from the earlier baseline to the new one:
+
+```text
+orders: accepted. 1200 rows, 3 columns. The earlier baseline had 1200 rows.
+  changed: amount
+  baseline: .icecrown/snapshots/orders.json
+  Commit the baseline file, and say in the message why the data changed.
+```
+
+- The lines are those of [`verify`](#the-result). `changed` names every column that kept its type when the
+  number of rows changed, because a column fingerprint covers that number. Notes also tell of what changes
+  the baseline and no fingerprint, such as another storage type or another order of the columns.
+- The values are compared only when both baselines have the same [capture options](#options), because the
+  same data has other fingerprints under other options. Otherwise a note names the options that changed. The
+  columns and their types are compared all the same, as each baseline records them.
+- When the values were not compared, or only such notes remain, the last line asks why the baseline changed,
+  and not why the data did.
+- When nothing moved, the first line says that the baseline is the same as before, and there is nothing to
+  commit.
+
 ### What to commit
 
 Commit the baselines, `.icecrown/snapshots/*.json`, and `.icecrown/.gitignore`, whose one line
@@ -650,12 +670,12 @@ takes effect at the next `icecrown accept`. An unknown key, a value of another t
 |---|---|
 | `icecrown freeze NAME` | Records the baseline of a snapshot that has none |
 | `icecrown verify NAME` | Compares the data with the baseline, [within the tolerances](#tolerances-in-verify) that the file declares |
-| `icecrown accept NAME` | Replaces the baseline with one of the current data, and with the options that the file declares now |
+| `icecrown accept NAME` | Replaces the baseline with one of the current data, and with the options that the file declares now, and says [what moved](#accept-a-change) |
 | `icecrown diff NAME` | [Compares the rows](#diff-from-the-command-line) of the frozen copy with those of the source |
 | `icecrown diff BEFORE AFTER` | Compares the rows of two [references](#references) |
 | `icecrown diff --schema NAME` | [Compares the schema](#compare-two-schemas) of the baseline with that of the source |
 | `icecrown diff --schema BEFORE AFTER` | Compares the schemas of two [references](#references) |
-| `icecrown status` | Lists the declared snapshots and whether each has a baseline, without reading any data |
+| `icecrown status` | Lists the declared snapshots and whether each has a baseline, and the frozen copy that it needs, without reading any data |
 | `icecrown --version` | Prints the version |
 
 ```console
@@ -668,8 +688,18 @@ $ icecrown verify orders
 orders: drift. 1200 rows, as in the baseline.
   changed: amount
 $ icecrown accept orders
-orders: accepted. 1200 rows, 3 columns.
+orders: accepted. 1200 rows, 3 columns. The earlier baseline had 1200 rows.
+  changed: amount
   baseline: .icecrown/snapshots/orders.json
+  Commit the baseline file, and say in the message why the data changed.
+```
+
+`icecrown status` adds `no frozen copy` to a snapshot that has a baseline, declares `frozen_copy = true` or
+`tolerances`, and has no copy in the store folder, as in a fresh clone:
+
+```console
+$ icecrown status
+orders: has a baseline, no frozen copy
 ```
 
 All of them but `--version` take these flags, after the name of the command:

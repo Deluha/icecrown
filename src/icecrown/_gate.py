@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -45,6 +45,10 @@ if TYPE_CHECKING:
 
 # What a schema diff reports and no fingerprint covers.
 _UNCOVERED = {FindingKind.STORAGE, FindingKind.NULLS}
+# What `describe_change` says of a content that differs where no column tells.
+_UNATTRIBUTED = (
+    "without column fingerprints in both baselines, whether and which columns changed is unknown"
+)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -451,6 +455,52 @@ def has_column_fingerprints(baseline: Soul) -> bool:
     return not baseline.columns or any(column.fingerprint for column in baseline.columns)
 
 
+def differing_options(one: CaptureOptions, other: CaptureOptions) -> list[str]:
+    """Return the names of the capture options that are not the same."""
+    names = (option.name for option in fields(CaptureOptions))
+    return [name for name in names if getattr(one, name) != getattr(other, name)]
+
+
+def describe_change(before: Soul, after: Soul, headline: str) -> str:
+    """Return a report of what moved from one baseline of a snapshot to the next.
+
+    It holds no cell value and no hash, and is bounded as the text of a `VerifyResult` is.
+
+    Args:
+        before: The baseline that was replaced.
+        after: The one in its place.
+        headline: The start of the first line.
+    """
+    if before == after:
+        return render(f"{headline} The baseline is the same as before.", ())
+    options = differing_options(before.options, after.options)
+    findings = _schema_changes(before, after, {})
+    uncompared = ""
+    if options:
+        # The same data has other fingerprints under other options.
+        uncompared = "; the values were not compared"
+    else:
+        findings += [
+            # Its own sentence speaks of one baseline, and here there are two.
+            replace(one, detail=_UNATTRIBUTED) if one.kind is FindingKind.UNATTRIBUTED else one
+            for one in _content_findings(before, after, {})
+        ]
+    if "nan_is_null" in options:
+        # A NaN that only now counts as a null, or no longer does, is no change of the data.
+        findings = [one for one in findings if one.kind is not FindingKind.NULLS]
+    # Without columns, a baseline does not say.
+    recorded = {has_column_fingerprints(soul) for soul in (before, after) if soul.columns}
+    if len(recorded) > 1:
+        options.append("column_fingerprints")
+    if options:
+        detail = f"changed options: {', '.join(options)}{uncompared}"
+        # Breaking, so that no number of notes about columns pushes it out of the report.
+        breaking = Severity.BREAKING
+        findings.append(Finding(kind=FindingKind.UNCOMPARED, severity=breaking, detail=detail))
+    earlier = f"The earlier baseline had {counted(before.row_count, 'row')}."
+    return render(f"{headline} {earlier}", findings)
+
+
 def _refuse_absent(option: str, names: Iterable[str], table: pa.Table, *, recorded: bool) -> None:
     origin, remedy = "", "Correct the name, or leave it out."
     if recorded:
@@ -522,14 +572,7 @@ def _compare(
     same_schema = baseline.schema_fingerprint == actual.schema_fingerprint
     same_content = baseline.content_fingerprint == actual.content_fingerprint
     silent = _UNCOVERED if actual.options.column_order else {*_UNCOVERED, FindingKind.REORDERED}
-    schema = [
-        # The gate asks for equality, so what a schema diff only warns of is breaking here.
-        replace(finding, severity=Severity.BREAKING)
-        if finding.severity is Severity.WARNING
-        else finding
-        for finding in compare_schemas(baseline, actual, unfit)
-        if finding.kind not in silent
-    ]
+    schema = [one for one in _schema_changes(baseline, actual, unfit) if one.kind not in silent]
     if found is not None and unapplied is None:
         content = _row_findings(found)
     else:
@@ -545,6 +588,17 @@ def _compare(
         findings=(*_converted(actual, arrived), *schema, *content),
         diff=found,
     )
+
+
+def _schema_changes(before: Soul, after: Soul, unfit: Mapping[str, str]) -> list[Finding]:
+    """Return what a schema diff finds, with each of its warnings as breaking."""
+    return [
+        # The gate asks for equality, so what a schema diff only warns of is breaking here.
+        replace(finding, severity=Severity.BREAKING)
+        if finding.severity is Severity.WARNING
+        else finding
+        for finding in compare_schemas(before, after, unfit)
+    ]
 
 
 def _row_findings(found: TableDiff) -> list[Finding]:
@@ -579,15 +633,18 @@ def _content_findings(baseline: Soul, actual: Soul, unfit: Mapping[str, str]) ->
     """Return the columns whose values changed, or what else explains another content."""
     breaking = Severity.BREAKING
     now = by_name(actual)
-    comparable = comparable_columns(baseline, actual, unfit)
+    fingerprints = {
+        column.name: {column.fingerprint, now[column.name].fingerprint}
+        for column in comparable_columns(baseline, actual, unfit)
+    }
     findings = [
-        Finding(kind=FindingKind.CHANGED, severity=breaking, column=column.name)
-        for column in comparable
-        if column.fingerprint not in {None, now[column.name].fingerprint}
+        Finding(kind=FindingKind.CHANGED, severity=breaking, column=name)
+        for name, both in fingerprints.items()
+        if len(both) > 1 and None not in both
     ]
     if baseline.content_fingerprint == actual.content_fingerprint:
         return findings
-    if any(column.fingerprint is None for column in comparable):
+    if any(None in both for both in fingerprints.values()):
         findings.append(Finding(kind=FindingKind.UNATTRIBUTED, severity=breaking))
     # An unfit column is left out: its values may have moved, and that is no matter of pairing.
     elif (
