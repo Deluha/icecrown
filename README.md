@@ -18,8 +18,8 @@ snapshot tests. All of it exists today:
 2. **Verify** on every run or pull request: recompute the fingerprint and compare.
 3. **Explain** a mismatch: `verify` names the columns that changed, and `diff` tells by a key how
    many rows were added, removed or changed, and in which columns values moved beyond the declared
-   tolerances. From Python it also gives the rows and the largest moves. `diff --schema` compares two
-   schemas.
+   tolerances. From Python, or with `--show-values`, it also gives the rows and the largest moves.
+   `diff --schema` compares two schemas. The command writes a report as text, Markdown or JSON.
 4. **Accept** an intended change explicitly; the commit that changes the baseline file is the record.
 5. **Thaw** a frozen copy back into a table, for example to
    [compare one month with another](https://github.com/Deluha/icecrown/blob/main/docs/user-guide.md#keeping-one-state-per-period).

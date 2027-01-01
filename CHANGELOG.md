@@ -68,5 +68,10 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   `--icecrown-accept` records the baselines of the run and says which are new or changed, and
   `--icecrown-unused` lists those that no test used.
   Both work with pytest-xdist. `icecrown.pytest_plugin.Frostmourne` is the class of the fixture.
+- Phase 6, Lady Deathwhisper: [reports](docs/user-guide.md#reports) of `icecrown verify` and `icecrown diff`
+  in other forms. `--format markdown` writes one for a pull request, in which every text from the data is a
+  code span, and `--format json` one for a program, in a [published form](docs/reference/json-report.md),
+  version 1. `--output` writes the report to a file and keeps the console report on standard output.
+  `--show-values` adds the keys and the cell values of the largest moves, which no report shows otherwise.
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main
