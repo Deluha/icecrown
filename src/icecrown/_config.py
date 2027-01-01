@@ -107,7 +107,7 @@ def load_config(path: Path) -> Config:
 
 
 def _number(text: str) -> Decimal:
-    """Return a number digit by digit as it is written, or NaN for an exponent that is too large.
+    """Return a number digit by digit as written, or NaN for an exponent no Decimal can hold.
 
     The NaN is refused where the number is used, with its place in the file.
     """
