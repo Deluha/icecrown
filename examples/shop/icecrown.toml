@@ -1,0 +1,12 @@
+# One row per order. The amounts are floats, so they are frozen to the cent.
+[snapshots.orders]
+source = "exports/orders.parquet"
+rounding = { amount = 2 }
+
+# One row per country. A sum of floats can move in its last digits, so half a cent is no drift.
+[snapshots.revenue]
+source = "exports/revenue.csv"
+schema = { orders = "int64", revenue = "double" }
+key = ["country"]
+tolerances = { revenue = { absolute = 0.005 } }
+frozen_copy = true

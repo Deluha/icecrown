@@ -1,0 +1,13 @@
+order_id,day,country,quantity,unit_price,status
+1001,2026-03-02,FR,2,19.99,shipped
+1002,2026-03-02,DE,1,249.00,shipped
+1003,2026-03-02,FR,5,4.25,shipped
+1004,2026-03-03,ES,3,12.10,cancelled
+1005,2026-03-03,DE,2,34.95,shipped
+1006,2026-03-03,FR,1,129.50,shipped
+1007,2026-03-04,ES,4,7.80,shipped
+1008,2026-03-04,DE,10,2.15,shipped
+1009,2026-03-04,FR,1,89.00,cancelled
+1010,2026-03-05,ES,2,54.35,shipped
+1011,2026-03-05,FR,3,19.99,shipped
+1012,2026-03-05,DE,1,18.40,shipped

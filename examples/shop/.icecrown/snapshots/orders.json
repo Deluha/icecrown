@@ -1,0 +1,48 @@
+{
+  "columns": [
+    {
+      "fingerprint": "40cd4d72f56581dc64e4a9cec49df802d5eb4378cefec74e4cefe0955bafd58f",
+      "has_nulls": false,
+      "name": "order_id",
+      "storage": "int64",
+      "type": "integer"
+    },
+    {
+      "fingerprint": "4bed4fd14eaa82657a4d80f3a4ec1affbac159c32ff7b144b5fc9c6ba3f33f7a",
+      "has_nulls": false,
+      "name": "day",
+      "storage": "date32[day]",
+      "type": "date"
+    },
+    {
+      "fingerprint": "322bf821317b7ddc74215789a7db5f17510f4afb20272877f3ca20d891717be3",
+      "has_nulls": false,
+      "name": "country",
+      "storage": "string",
+      "type": "string"
+    },
+    {
+      "fingerprint": "2595545c5da704b6f3cf53709dabcc2ffa0124831a8ffc4e59585b15e64c1cd4",
+      "has_nulls": false,
+      "name": "amount",
+      "storage": "double",
+      "type": "float"
+    }
+  ],
+  "content_fingerprint": "fa494a87212c32dd86bbc75d6befa7fe4a86f5cb5af610795ece1a9f1292835f",
+  "fingerprint_spec": 1,
+  "name": "orders",
+  "options": {
+    "column_order": false,
+    "index": null,
+    "nan_is_null": true,
+    "rounding": {
+      "amount": 2
+    },
+    "row_order": false,
+    "schema": null
+  },
+  "row_count": 10,
+  "schema_fingerprint": "322428070c03c611885066220d0b27637f003d8cbaa9a43b96e28ac1e4203331",
+  "store_format": 1
+}

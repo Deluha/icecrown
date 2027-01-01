@@ -6,16 +6,42 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
 from icecrown._gate import VerifyResult, verify_outcome
+from icecrown._messages import bounded, counted
 from icecrown._row_diff import TableDiff, table_outcome
 from icecrown._schema_diff import SchemaDiff, schema_outcome
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     import pyarrow as pa
 
     from icecrown._findings import Finding
     from icecrown._value_diff import ColumnChange
 
 Check = Literal["verify", "diff", "schema"]
+
+# The words for how a snapshot ended, in the order of a summary, and whether that names it.
+_ENDED = {
+    "match": False,
+    "drift": True,
+    "frozen": False,
+    "accepted": False,
+    "left as it is": False,
+    "error": True,
+}
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ReportedError:
+    """Why a snapshot has no result.
+
+    Attributes:
+        exit_code: The exit code of the command for that error.
+        message: The message, which holds neither a URL nor a cell value.
+    """
+
+    exit_code: int
+    message: str
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -57,6 +83,7 @@ class Report:
         removed: The keys of the removed rows.
         changed: The keys of the changed rows.
         findings: Each finding of the result.
+        error: The error that ended the check, or None when there is a result.
     """
 
     check: Check
@@ -70,7 +97,42 @@ class Report:
     added: pa.Table | None = field(default=None, repr=False)
     removed: pa.Table | None = field(default=None, repr=False)
     changed: pa.Table | None = field(default=None, repr=False)
-    findings: tuple[Finding, ...]
+    findings: tuple[Finding, ...] = ()
+    error: ReportedError | None = None
+
+
+def error_report(snapshot: str, exit_code: int, message: str) -> Report:
+    """Return the report of a verification that ended in an error.
+
+    Args:
+        snapshot: The name of the snapshot.
+        exit_code: The exit code for the error.
+        message: The message, as it is shown to the user.
+    """
+    return Report(
+        check="verify",
+        snapshot=snapshot,
+        outcome="error",
+        passed=False,
+        counts=(),
+        error=ReportedError(exit_code=int(exit_code), message=message),
+    )
+
+
+def summary(ended: Sequence[tuple[str, str]], *, names: bool) -> str:
+    """Return how the snapshots ended, such as `2 snapshots: 1 match, 1 drift (orders)`.
+
+    Args:
+        ended: The name of each snapshot and the word for how it ended, one of `_ENDED`.
+        names: Whether the snapshots that drifted or ended in an error are named.
+    """
+    parts = []
+    for word, named in _ENDED.items():
+        found = [name for name, one in ended if one == word]
+        if found:
+            which = f" ({', '.join(bounded(found))})" if names and named else ""
+            parts.append(f"{len(found)} {word}{which}")
+    return f"{counted(len(ended), 'snapshot')}: {', '.join(parts)}"
 
 
 def report_of(

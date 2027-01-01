@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Only the latest release receives fixes, security fixes included. No release has been published yet.
+Only the latest release receives fixes, security fixes included.
 
 | Version | Supported |
 |---|---|

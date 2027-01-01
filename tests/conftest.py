@@ -1,4 +1,4 @@
-"""Shared test configuration: Hypothesis profiles, and the fixtures of the hook tests."""
+"""Shared test configuration: Hypothesis profiles, and the fixtures of several test modules."""
 
 from __future__ import annotations
 
@@ -6,10 +6,12 @@ import importlib.util
 import os
 import sys
 import tempfile
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from hypothesis import HealthCheck, settings
+
+from icecrown.__main__ import main
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -27,6 +29,21 @@ settings.register_profile(
     suppress_health_check=[HealthCheck.too_slow],
 )
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "dev"))
+
+
+@pytest.fixture
+def run(capsys: pytest.CaptureFixture[str]) -> Any:
+    """Return a function that runs the command and returns its exit code, output and errors."""
+
+    def call(*arguments: str) -> tuple[int, str, str]:
+        try:
+            code = main(arguments)
+        except SystemExit as stop:  # from argparse
+            code = int(stop.code or 0)
+        out, err = capsys.readouterr()
+        return int(code), out, err
+
+    return call
 
 
 @pytest.fixture(scope="module")

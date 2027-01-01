@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "icecrown"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Snapshot testing for tabular data: freeze a dataset's fingerprint, verify it in CI, see what moved."
 readme = "README.md"
 license = "MIT"
@@ -13,7 +13,7 @@ requires-python = ">=3.11"
 authors = [{ name = "The Project Icecrown authors" }]
 keywords = ["snapshot-testing", "data-testing", "arrow", "fingerprint", "pytest", "data-pipeline"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "Operating System :: OS Independent",
@@ -42,6 +42,7 @@ icecrown = "icecrown.pytest_plugin"
 
 [project.urls]
 Homepage = "https://github.com/Deluha/icecrown"
+Documentation = "https://deluha.github.io/icecrown/"
 Source = "https://github.com/Deluha/icecrown"
 Issues = "https://github.com/Deluha/icecrown/issues"
 Changelog = "https://github.com/Deluha/icecrown/blob/main/CHANGELOG.md"
@@ -100,7 +101,7 @@ exclude = [
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-src = ["src", "tools", "tests"]
+src = ["src", "tools", "tests", "examples"]
 
 [tool.ruff.lint]
 select = [
@@ -130,7 +131,7 @@ docstring-code-format = true
 
 [tool.mypy]
 strict = true
-files = ["src", "tools", "tests", ".claude/hooks"]
+files = ["src", "tools", "tests", "examples", ".claude/hooks"]
 mypy_path = ["src", "tools"]
 warn_unreachable = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool", "possibly-undefined"]

@@ -26,7 +26,7 @@ from icecrown._gate import (
     has_column_fingerprints,
     verify,
 )
-from icecrown._messages import as_text, bounded, counted, say, without_urls
+from icecrown._messages import as_text, bounded, counted, fail, say, without_urls
 from icecrown._reports import Report, as_console, as_json, as_markdown, report_of
 from icecrown._row_diff import diff
 from icecrown._schema_diff import diff_schema
@@ -69,22 +69,33 @@ _CODES: tuple[tuple[type[Exception], ExitCode], ...] = (
 
 @dataclass(frozen=True, slots=True)
 class Outcome:
-    """How a subcommand ended: its exit code, and its report or else the lines that it says."""
+    """How a subcommand ended.
+
+    Attributes:
+        code: The exit code.
+        reports: The report of each result, none for a subcommand that only says lines.
+        lines: The lines that it says instead.
+        errors: The message of each snapshot that ended in an error while the others went on.
+    """
 
     code: ExitCode
-    said: Report | tuple[str, ...]
+    reports: tuple[Report, ...] = ()
+    lines: tuple[str, ...] = ()
+    errors: tuple[str, ...] = ()
 
 
-FORMS: dict[str, Callable[[Report, bool], str]] = {
-    "console": lambda report, values: as_console(report, values=values),
-    "markdown": lambda report, values: as_markdown([report], values=values),
-    "json": lambda report, values: as_json([report], values=values),
+FORMS: dict[str, Callable[[Sequence[Report], bool], str]] = {
+    "console": lambda reports, values: as_console(reports, values=values),
+    "markdown": lambda reports, values: as_markdown(reports, values=values),
+    "json": lambda reports, values: as_json(reports, values=values),
 }
 """The forms of a report, by the name that `--format` gives them."""
 
 
 def deliver(outcome: Outcome, form: str, path: Path | None, *, values: bool, quiet: bool) -> None:
     """Write what a subcommand said to standard output, and its report to a file on request.
+
+    The errors go to standard error, before all else and also when it is quiet.
 
     Args:
         outcome: How the subcommand ended.
@@ -98,10 +109,13 @@ def deliver(outcome: Outcome, form: str, path: Path | None, *, values: bool, qui
         OptionError: If the file cannot be written.
         OSError: If standard output cannot be written.
     """
-    said = outcome.said
 
     def lines(form: str) -> Sequence[str]:
-        return FORMS[form](said, values).split("\n") if isinstance(said, Report) else said
+        reports = outcome.reports
+        return FORMS[form](reports, values).split("\n") if reports else outcome.lines
+
+    for error in outcome.errors:
+        fail(error)
 
     if not quiet:
         say(*lines(form if path is None else "console"))
@@ -148,7 +162,7 @@ def run_status(path: Path) -> Outcome:
             if needs_copy and not frozen_path(config.directory, snapshot.name).exists():
                 state += ", no frozen copy"
         lines.append(f"{snapshot.name}: {state}")
-    return Outcome(ExitCode.MATCH, tuple(lines) or (f"{path} declares no snapshots.",))
+    return Outcome(ExitCode.MATCH, lines=tuple(lines) or (f"{path} declares no snapshots.",))
 
 
 def run_gate(command: str, path: Path, name: str) -> Outcome:
@@ -194,7 +208,7 @@ def run_diff(
     warned = any(finding.severity is Severity.WARNING for finding in found.findings)
     code = ExitCode.MATCH if found and not (strict and warned) else ExitCode.DRIFT
     name = before if after is None else None
-    return Outcome(code, report_of(found, name, passed=code is ExitCode.MATCH))
+    return Outcome(code, reports=(report_of(found, name, passed=code is ExitCode.MATCH),))
 
 
 def _diff_snapshot(path: Path, name: str, *, schema_only: bool) -> SchemaDiff | TableDiff:
@@ -264,7 +278,7 @@ def explain(err: Exception) -> tuple[ExitCode, str]:
 def _freeze(config: Config, snapshot: Snapshot) -> Outcome:
     soul = _record(freeze, config, snapshot)
     lines = (f"{soul.name}: frozen. {_size(soul)}.", *_stored(config, snapshot))
-    return Outcome(ExitCode.MATCH, lines)
+    return Outcome(ExitCode.MATCH, lines=lines)
 
 
 def _accept(config: Config, snapshot: Snapshot) -> Outcome:
@@ -280,7 +294,7 @@ def _accept(config: Config, snapshot: Snapshot) -> Outcome:
         )
         changed = "the data" if moved else "it"
         lines.append(f"  Commit the baseline file, and say in the message why {changed} changed.")
-    return Outcome(ExitCode.MATCH, tuple(lines))
+    return Outcome(ExitCode.MATCH, lines=tuple(lines))
 
 
 def _record(function: Callable[..., Soul], config: Config, snapshot: Snapshot) -> Soul:
@@ -326,7 +340,8 @@ def _verify(config: Config, snapshot: Snapshot) -> Outcome:
         directory=config.directory,
     )
     code = ExitCode.MATCH if result else ExitCode.DRIFT
-    return Outcome(code, report_of(result, snapshot.name, passed=code is ExitCode.MATCH))
+    report = report_of(result, snapshot.name, passed=code is ExitCode.MATCH)
+    return Outcome(code, reports=(report,))
 
 
 GATE: dict[str, Callable[[Config, Snapshot], Outcome]] = {

@@ -1,0 +1,42 @@
+{
+  "columns": [
+    {
+      "fingerprint": "3c6573e1f6c2060a9d87e4b6415791e85c0c73bb3b52610d1438739af6d44f4f",
+      "has_nulls": false,
+      "name": "country",
+      "storage": "string",
+      "type": "string"
+    },
+    {
+      "fingerprint": "cd3464eb0fb51f8587a88cc801548f426a3ad454b51fe3fa427e4a9c4761836b",
+      "has_nulls": false,
+      "name": "orders",
+      "storage": "int64",
+      "type": "integer"
+    },
+    {
+      "fingerprint": "c0d526f7d60bd4f676fefb625c293494257380719c47671b9c4ebeba7cbcdc4b",
+      "has_nulls": false,
+      "name": "revenue",
+      "storage": "double",
+      "type": "float"
+    }
+  ],
+  "content_fingerprint": "41703a04d81983c65f520130006a9e61ff6904a4884eaf5599135b34826d3d4a",
+  "fingerprint_spec": 1,
+  "name": "revenue",
+  "options": {
+    "column_order": false,
+    "index": null,
+    "nan_is_null": true,
+    "rounding": {},
+    "row_order": false,
+    "schema": {
+      "orders": "int64",
+      "revenue": "double"
+    }
+  },
+  "row_count": 3,
+  "schema_fingerprint": "dfd0bcbc0ba177448a9392ff23514eb2ff932b404faf00af10e2df451208f4b7",
+  "store_format": 1
+}

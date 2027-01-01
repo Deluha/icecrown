@@ -127,8 +127,8 @@ Accepted as proposed (owner, 2026-11-25):
 | 3 — Lord Marrowgar: findings and schema diff | Merged | [#15](https://github.com/Deluha/icecrown/pull/15) |
 | 4 — Blood Prince Council: row and value diff | Merged | [#16](https://github.com/Deluha/icecrown/pull/16) |
 | 5 — Deathbringer Saurfang: the full gate | Merged | [#17](https://github.com/Deluha/icecrown/pull/17) |
-| 6 — Lady Deathwhisper: reports | In review | [#18](https://github.com/Deluha/icecrown/pull/18) |
-| 7 — The Lich King: suite and release | Not started | |
+| 6 — Lady Deathwhisper: reports | Merged | [#18](https://github.com/Deluha/icecrown/pull/18) |
+| 7 — The Lich King: suite and release | In review | [#19](https://github.com/Deluha/icecrown/pull/19) |
 
 ### Running a phase
 
@@ -966,6 +966,51 @@ Decided (owner, 2026-12-23):
 - **Where the documentation is published.** On GitHub Pages, switched on with the release, because the
   fingerprint is called a published specification and CI only keeps the built site as an artifact. Pages
   serves one site, so keeping the pages of an older version is extra work.
+
+Decided (delegated, 2027-01-01):
+
+- **Every snapshot runs.** Without a name, `verify`, `freeze` and `accept` take the snapshots in the order
+  of the file. One that drifts or ends in an error stops none of the others. A file that is not valid
+  still fails before anything runs, and Ctrl+C ends the run without a report; what was frozen or
+  accepted until then stays.
+- **The exit code** is the highest one that any snapshot gave. So 0 means that all match, and 1 that all
+  were compared and at least one drifted. An error outranks drift, because it leaves a question open.
+- **`freeze` without a name leaves a snapshot that has a baseline as it is**, says so, and counts it as
+  success: freezing what is new is the reason to run it. With a name it stays an error.
+- **A file without snapshots is an error** of these three commands (exit code 2). A gate that checks
+  nothing must not pass.
+- **The combined report** has one result for each snapshot, in the order of the file, and with more than
+  one a summary. On the console the summary is the last line and names what did not pass:
+
+  ```text
+  orders: match. 1200 rows.
+  ledger: drift. 1200 rows, as in the baseline.
+    changed: amount
+  customers: error, exit code 3.
+  3 snapshots: 1 match, 1 drift (ledger), 1 error (customers).
+  ```
+
+  In Markdown it comes first, so that the cut at 60,000 characters never hides that one drifted:
+
+  ```markdown
+  ### 3 snapshots: 1 match, 1 drift, 1 error
+
+  | Snapshot | Outcome |
+  |---|---|
+  | `orders` | match |
+  | `ledger` | drift |
+  | `customers` | error |
+  ```
+
+- **An error of one snapshot is a result of the combined report**, which is therefore written, also with
+  `--output`. Its message goes to standard error with the name of the snapshot, as every error does, and
+  into the Markdown and the JSON report. A run that names its snapshot still writes no report on an
+  error. JSON has a new outcome, `error`, and a new field, `error`, with `exit_code` and `message`, null
+  in every other result. Both are additions, so its version stays 1.
+- **The flags** stay those of Phase 6, and there is no new Python API.
+- **The documentation site is published by the release workflow**, from the tag and after the GitHub
+  Release, so that it always describes the latest release. A pre-release leaves it as it is, and a push to
+  `main` publishes nothing.
 
 ### After v0.1
 

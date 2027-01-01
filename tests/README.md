@@ -12,9 +12,10 @@ Every test lives here (hard rule R4). The rules for writing them are in
 | `tests/reference.py` | A second implementation of the fingerprint specification, which the tests compare the package with |
 | `tests/strategies.py` | The Hypothesis strategies that more than one test module uses |
 | `tests/test_golden.py`, `tests/golden/snapshots/` | Committed baselines that every platform, Python and pyarrow has to reproduce, byte for byte |
+| `tests/test_example.py` | Runs the project in `examples/shop/`, and compares the output that its README shows |
 | `tests/postgres/` | The opt-in [PostgreSQL tests](#postgresql) of the SQL source |
 | `tests/benchmarks/` | The opt-in [benchmarks](#benchmarks) of speed and memory, which `pytest` does not collect |
-| `tests/conftest.py` | Shared configuration: the Hypothesis profiles, and the fixtures of the hook tests |
+| `tests/conftest.py` | Shared configuration: the Hypothesis profiles, the fixture that runs the command, and those of the hook tests |
 
 ## Running
 

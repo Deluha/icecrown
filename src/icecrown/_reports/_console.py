@@ -5,22 +5,40 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from icecrown._findings import first_line, render
+from icecrown._reports._model import summary
 from icecrown._reports._values import MOST_MOVES, key_text, shown, shown_keys
 from icecrown._row_diff import other_findings, row_details
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from icecrown._reports._model import Report
     from icecrown._value_diff import ColumnChange
 
 
-def as_console(report: Report, *, values: bool) -> str:
-    """Return the console form of a report.
+def as_console(reports: Sequence[Report], *, values: bool) -> str:
+    """Return the console form of reports, one after the other, and a summary of more than one.
 
     Args:
-        report: The report.
-        values: Whether it shows keys and other cell values. Without them it is the text of the
-            result.
+        reports: The reports.
+        values: Whether it shows keys and other cell values. Without them, that of one report is the
+            text of the result.
     """
+    texts = [_text(report, values=values) for report in reports]
+    if len(reports) > 1:
+        ended = [(report.snapshot or "", report.outcome) for report in reports]
+        texts.append(f"{summary(ended, names=True)}.")
+    return "\n".join(texts)
+
+
+def error_line(snapshot: str, exit_code: int) -> str:
+    """Return the line for a snapshot that ended in an error, whose message is elsewhere."""
+    return first_line(snapshot, (f"error, exit code {exit_code}",))
+
+
+def _text(report: Report, *, values: bool) -> str:
+    if report.error is not None:
+        return error_line(report.snapshot or "", report.error.exit_code)
 
     def moves(change: ColumnChange) -> list[str]:
         return [
