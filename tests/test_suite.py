@@ -10,7 +10,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from icecrown import _command, _suite
+from icecrown import OptionError, _command, _suite
 from icecrown.__main__ import main
 
 if TYPE_CHECKING:
@@ -229,9 +229,11 @@ def test_an_interruption_ends_the_run_without_a_report(
 
 
 @pytest.mark.parametrize("form", _command.FORMS)
-def test_no_form_shows_a_url_of_an_error(run: Any, form: str) -> None:
+def test_no_form_shows_a_url_of_an_error(
+    run: Any, monkeypatch: pytest.MonkeyPatch, form: str
+) -> None:
     assert run("freeze")[0] == 0
-    declare(*NAMES, more=f'key = ["id"]\ntolerances = {{ "{URL}" = {{ absolute = 1 }} }}\n')
+    failing(monkeypatch, "verify", {name: OptionError(f"No column {URL}.") for name in NAMES})
     code, out, err = run("verify", "--format", form, "--output", "report.txt")
     text = Path("report.txt").read_text("utf-8")
     assert code == 2
