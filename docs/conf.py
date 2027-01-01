@@ -18,16 +18,21 @@ source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
 exclude_patterns = ["_build"]
 nitpicky = True
 # The types in public signatures that have no page here: those of other projects, which a build
-# without network access cannot look up, and `Soul` under the private name it is imported by.
+# without network access cannot look up, and those of this one under the private names that they are
+# imported by.
 nitpick_ignore = [
+    ("py:class", "Run"),
     ("py:class", "collections.abc.Mapping"),
     ("py:class", "collections.abc.Sequence"),
+    ("py:class", "icecrown._frostmourne.Frostmourne"),
+    ("py:class", "icecrown._gate.VerifyResult"),
     ("py:class", "icecrown._soul.Soul"),
     ("py:class", "icecrown._value_diff.Tolerance"),
     ("py:class", "os.PathLike"),
     ("py:class", "pandas.DataFrame"),
     ("py:class", "pyarrow.Schema"),
     ("py:class", "pyarrow.Table"),
+    ("py:class", "pytest.FixtureRequest"),
 ]
 
 myst_enable_extensions = ["colon_fence", "deflist"]

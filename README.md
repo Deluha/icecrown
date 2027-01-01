@@ -27,7 +27,7 @@ snapshot tests. All of it exists today:
 The baseline is a small, hash-only text file committed next to the code — no cell values — and the same
 logical data, with the same column names and logical types, gives the same fingerprint whether it arrives
 as an Arrow table, a pandas DataFrame, a Parquet file, a CSV file with declared types or a database. The fingerprint is a published specification with test vectors. A Python library and an
-`icecrown` command, with a pytest plugin planned; no server, no account, and no network access but to a database that you name.
+`icecrown` command, with a [pytest plugin](https://github.com/Deluha/icecrown/blob/main/docs/user-guide.md#in-pytest); no server, no account, and no network access but to a database that you name.
 
 ## Quick start
 

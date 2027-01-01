@@ -62,5 +62,9 @@ All notable changes to Project Icecrown are recorded here, newest first. The for
   [what moved](docs/user-guide.md#accept-a-change) from the earlier baseline to the new one, and
   `icecrown status` says when a snapshot lacks the frozen copy that it needs. The user guide shows how to
   [verify in GitHub Actions](docs/user-guide.md#in-github-actions).
+- Phase 5, the [pytest plugin](docs/user-guide.md#in-pytest): the fixture `frostmourne`, whose `verify` fails
+  a test on drift and on a missing baseline, and names a snapshot after its test unless it is given a name.
+  `--icecrown-accept` records the baselines of the run, and `--icecrown-unused` lists those that no test used.
+  Both work with pytest-xdist. `icecrown.pytest_plugin.Frostmourne` is the class of the fixture.
 
 [Unreleased]: https://github.com/Deluha/icecrown/commits/main

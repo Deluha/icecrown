@@ -10,7 +10,8 @@ announced.
 - The exception hierarchy: `IcecrownError` and its documented subclasses.
 - The `icecrown` [command](user-guide.md#the-command): its commands, flags and
   [exit codes](user-guide.md#exit-codes).
-- The pytest plugin: the `frostmourne` fixture and the plugin's command-line options.
+- The [pytest plugin](user-guide.md#in-pytest): the `frostmourne` fixture, its class
+  `icecrown.pytest_plugin.Frostmourne` and the plugin's command-line options.
 - The `icecrown.toml` configuration schema.
 - What a [reference](user-guide.md#references) means, and the Arrow type that each
   [value of a database](user-guide.md#databases) becomes.
@@ -19,7 +20,7 @@ announced.
 - The fingerprint specification ([reference](reference/fingerprint-spec.md)).
 - The JSON report schema.
 
-The pytest plugin and the JSON report do not exist yet; each is public from the release that ships it.
+The JSON report does not exist yet; it is public from the release that ships it.
 
 Everything else is private and may change in any release: every module or name that starts with an
 underscore, the wording and layout of console output and Markdown reports, and the banner.

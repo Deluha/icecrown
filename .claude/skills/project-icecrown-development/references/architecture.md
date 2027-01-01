@@ -31,7 +31,8 @@ points. Planned modules carry the phase that adds them.
 | `_value_diff.py` | Blood Prince Council | Which values of matched rows changed; `Tolerance` | 4 |
 | `_options.py` | — | The checks of the options that the gate and the row diff share | 5 |
 | `_gate.py` | Deathbringer Saurfang | `freeze`, `verify` and `accept`; tolerances | 1, 2, 5 |
-| `pytest_plugin.py` | Deathbringer Saurfang | The `frostmourne` fixture (entry point, flow only) | 5 |
+| `pytest_plugin.py` | Deathbringer Saurfang | The hooks and the `frostmourne` fixture (entry point, flow only) | 5 |
+| `_frostmourne.py` | Deathbringer Saurfang | `Frostmourne.verify`, the default names, and what a pytest run used and recorded | 5 |
 | `_reports/` | Lady Deathwhisper | Markdown and JSON reports | 6 |
 | `_suite.py` | The Lich King | Running every declared snapshot as one | 7 |
 

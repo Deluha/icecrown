@@ -790,6 +790,60 @@ icecrown --version || exit 5
 icecrown verify orders
 ```
 
+### In pytest
+
+With Icecrown installed, pytest 7.0 or later has the fixture `frostmourne`, which verifies a table inside a test:
+
+```python
+def test_daily_orders(frostmourne):
+    frostmourne.verify(build_orders(), rounding={"amount": 2})
+```
+
+Drift fails the test with [the report](#the-result). `verify` takes the arguments of `icecrown.verify` except
+`directory`, and returns the result when the table matches. The store is `.icecrown/` in the root directory
+of pytest. To annotate the argument of a test, import the class:
+`from icecrown.pytest_plugin import Frostmourne`.
+
+**Record a baseline.** A snapshot without a baseline fails its test, and a run without the flag never writes
+one. This records the baseline of each snapshot that the run verifies, in place of any earlier one:
+
+```bash
+pytest tests/test_orders.py --icecrown-accept
+```
+
+Name the tests whose change you intend, look at the difference in version control, and
+[commit the files](#what-to-commit). A CI job must run without this flag, because with it a test accepts
+whatever its table holds. In such a run:
+
+- An option that the test leaves out keeps its recorded value, as for [`accept`](#accept-a-change), or has the
+  default of `freeze` for a new baseline. `column_fingerprints` and `frozen_copy` have an effect only here.
+- `key` and `tolerances` are not applied. Tolerances [need a frozen copy](#tolerances-in-verify), and the end
+  of the output warns when a snapshot has them without `frozen_copy=True`.
+- A name that the run has already recorded is verified instead, so a second test with the same name and
+  another table fails.
+
+**The default name.** Without a name, the snapshot is called after the test: `test_daily` in
+`tests/test_orders.py` is `tests.test_orders.test_daily`. When that leaves something out, such as a capital, a
+test class, a parameter or the end of a long name, a short hash of the test id follows. A renamed or moved test
+therefore has another name, and no baseline under it. A test that verifies two tables names at least one of
+them; a second table without a name is an `OptionError`:
+
+```python
+def test_report(frostmourne):
+    frostmourne.verify(build_orders(), "orders")
+    frostmourne.verify(build_invoices(), "invoices")
+```
+
+**Unused baselines.** `pytest --icecrown-unused` lists at the end the baselines that no test of the run used,
+without those that [`icecrown.toml`](#the-configuration-file) in the root directory declares. Use it with the
+whole suite: a test that was skipped, left out or not reached, or whose worker crashed, did not use its
+baseline. The flag deletes nothing and does not change the exit code.
+
+**Parallel runs.** Both flags work with pytest-xdist, and the output has one report for all workers. Workers
+do not know what another one has recorded, so with `--icecrown-accept`, tests that share a name belong in one
+worker: give them the same `xdist_group` mark and run with `--dist loadgroup`. When several workers did record
+one name, the last one written is kept, and the output warns of it.
+
 ### In GitHub Actions
 
 This workflow verifies two snapshots on each pull request and writes the reports to the summary of the job:
