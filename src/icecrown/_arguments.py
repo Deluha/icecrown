@@ -69,7 +69,7 @@ def _split(text: str, read: Callable[[str], Any], form: str) -> tuple[str, Any]:
         if sign:
             return column, read(number)
     except (InvalidOperation, ValueError):
-        pass
+        pass  # Not a number is the same mistake as no sign, so both get the message below.
     msg = f"{text!r} is not of the form {form}"
     raise argparse.ArgumentTypeError(msg)
 

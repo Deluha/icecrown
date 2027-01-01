@@ -12,7 +12,6 @@ import pyarrow.parquet as pq
 import pytest
 from hypothesis import given
 
-import icecrown
 import strategies
 from icecrown import (
     ConfigError,
@@ -27,6 +26,7 @@ from icecrown import (
     freeze,
     verify,
 )
+from icecrown import diff as diff_tables  # `diff` is a local name all over this file.
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -352,7 +352,7 @@ def test_a_database_beside_a_table_and_beside_a_soul_with_a_row_order(
         diff_schema(given, "sql:sales")
     # The rows do need one.
     with pytest.raises(OptionError, match="row_order is set, and a table has no order"):
-        icecrown.diff(soul, "sql:sales", key="id", url_env="SHOP_URL")
+        diff_tables(soul, "sql:sales", key="id", url_env="SHOP_URL")
 
 
 # --- Properties ---------------------------------------------------------------------------------
