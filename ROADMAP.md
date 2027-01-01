@@ -126,7 +126,7 @@ Accepted as proposed (owner, 2026-11-25):
 | 2 — Gunship Battle: sources, the command and the basic gate | Merged | [#14](https://github.com/Deluha/icecrown/pull/14) |
 | 3 — Lord Marrowgar: findings and schema diff | Merged | [#15](https://github.com/Deluha/icecrown/pull/15) |
 | 4 — Blood Prince Council: row and value diff | Merged | [#16](https://github.com/Deluha/icecrown/pull/16) |
-| 5 — Deathbringer Saurfang: the full gate | Not started | |
+| 5 — Deathbringer Saurfang: the full gate | In review | [#17](https://github.com/Deluha/icecrown/pull/17) |
 | 6 — Lady Deathwhisper: reports | Not started | |
 | 7 — The Lich King: suite and release | Not started | |
 
